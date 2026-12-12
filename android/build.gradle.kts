@@ -2,12 +2,10 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        if (providers.gradleProperty("rustorePushProject").orNull?.isNotBlank() == true) {
-            maven("https://nexus-external.vkteam.ru/repository/maven/") {
-                content {
-                    includeGroupByRegex("ru[.]rustore[.].*")
-                    includeGroupByRegex("com[.]vk[.].*")
-                }
+        maven("https://nexus-external.vkteam.ru/repository/maven/") {
+            content {
+                includeGroupByRegex("ru[.]rustore[.].*")
+                includeGroupByRegex("com[.]vk[.].*")
             }
         }
     }

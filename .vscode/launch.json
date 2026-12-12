@@ -2,6 +2,20 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Android • RuStore",
+            "type": "dart",
+            "request": "launch",
+            "program": "lib/main.dart",
+            "toolArgs": ["--flavor", "rustore", "--dart-define=API_BASE_URL=https://api.delycafe.ru", "--dart-define=JIVO_WIDGET_ID=iu8CBCjhtn"]
+        },
+        {
+            "name": "Android • Google Play",
+            "type": "dart",
+            "request": "launch",
+            "program": "lib/main.dart",
+            "toolArgs": ["--flavor", "googleplay", "--dart-define=API_BASE_URL=https://api.delycafe.ru", "--dart-define=JIVO_WIDGET_ID=iu8CBCjhtn"]
+        },
+        {
             "name": "Flutter (prod API)",
             "type": "dart",
             "request": "launch",
@@ -13,6 +27,7 @@
         },
         {
             "name": "Flutter (local emulator)",
+            "toolArgs": ["--flavor", "rustore"],
             "type": "dart",
             "request": "launch",
             "program": "lib/main.dart",

@@ -9,14 +9,6 @@
         android:fullBackupContent="false"
         android:localeConfig="@xml/locales_config">
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
-        <meta-data android:name="ru.rustore.sdk.pushclient.project_id"
-            android:value="${rustorePushProject}"/>
-        <service android:name=".DelyPushService" android:enabled="${rustoreEnabled}"
-            android:exported="${rustoreEnabled}">
-            <intent-filter>
-                <action android:name="ru.rustore.sdk.pushclient.MESSAGING_EVENT"/>
-            </intent-filter>
-        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"

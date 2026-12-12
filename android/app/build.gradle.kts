@@ -8,30 +8,47 @@ plugins {
 }
 
 val rustoreProject = providers.gradleProperty("rustorePushProject").orNull.orEmpty().trim()
-val hasFirebase = file("google-services.json").isFile
-if (hasFirebase) apply(plugin = "com.google.gms.google-services")
-
-val releaseKeys = Properties().apply {
-    val keyFile = rootProject.file("key.properties")
-    if (keyFile.exists()) keyFile.inputStream().use { load(it) }
+val playDir = File(System.getProperty("user.home"), ".android/delycafe-googleplay")
+val signingDirs = mapOf("rustore" to rootDir, "googleplay" to playDir)
+val keys = signingDirs.mapValues { (_, dir) ->
+    Properties().apply {
+        val keyFile = dir.resolve("key.properties")
+        if (keyFile.isFile) keyFile.inputStream().use { load(it) }
+    }
+}.filterValues { props ->
+    listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        .all { !props.getProperty(it).isNullOrBlank() }
 }
-val hasReleaseKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
-    .all { !releaseKeys.getProperty(it).isNullOrBlank() }
 val allowDebugSigning = providers.gradleProperty("allowDebugSigning").orNull == "true"
+val firebaseFiles = signingDirs.keys.associateWith { file("src/$it/google-services.json") }
+if (firebaseFiles.values.any { it.isFile }) apply(plugin = "com.google.gms.google-services")
 
+// Allow local debug runs without FCM, but require the correct file for each release.
+tasks.configureEach {
+    if (name.endsWith("GoogleServices")) {
+        val config = firebaseFiles.entries.firstOrNull { name.startsWith("process" + it.key, true) }
+        if (config != null && !config.value.isFile) enabled = false
+    }
+}
 gradle.taskGraph.whenReady {
-    if (allTasks.any { it.project == project && it.name.contains("Release") } &&
-        !hasReleaseKeys && !allowDebugSigning) {
-        throw GradleException("Release signing is required. Configure android/key.properties. " +
-            "For an explicitly authorized local test only, use -PallowDebugSigning=true.")
+    for ((store, dir) in signingDirs) {
+        // Flutter can schedule preBuild for both stores even for a single APK.
+        val releaseTasks = listOf("assemble", "bundle", "package").map { "$it${store}Release" }
+        if (allTasks.none { task -> task.project == project &&
+                releaseTasks.any { task.name.equals(it, ignoreCase = true) } }) continue
+        if (store !in keys && !(store == "rustore" && allowDebugSigning)) {
+            throw GradleException("Missing signing settings: " + dir.resolve("key.properties"))
+        }
+        if (store == "rustore" && rustoreProject.isBlank()) {
+            throw GradleException("Set rustorePushProject in the user gradle.properties")
+        }
+        val config = firebaseFiles.getValue(store)
+        if (!config.isFile) throw GradleException("Missing Firebase configuration: $config")
     }
 }
 
 android {
     buildFeatures { buildConfig = true }
-    sourceSets.getByName("main").java.srcDir(
-        if (rustoreProject.isEmpty()) "src/plain/kotlin" else "src/rustore/kotlin"
-    )
     namespace = "com.example.delycafe"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -42,9 +59,6 @@ android {
     }
 
     defaultConfig {
-        buildConfigField("boolean", "HAS_FIREBASE", hasFirebase.toString())
-        manifestPlaceholders["rustorePushProject"] = rustoreProject.ifEmpty { "disabled" }
-        manifestPlaceholders["rustoreEnabled"] = rustoreProject.isNotEmpty().toString()
         applicationId = "com.example.delycafe"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -55,20 +69,31 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseKeys) {
-            create("release") {
-                storeFile = rootProject.file(releaseKeys.getProperty("storeFile"))
-                storePassword = releaseKeys.getProperty("storePassword")
-                keyAlias = releaseKeys.getProperty("keyAlias")
-                keyPassword = releaseKeys.getProperty("keyPassword")
+        keys.forEach { (store, props) ->
+            create(store + "Release") {
+                storeFile = signingDirs.getValue(store).resolve(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
             }
         }
     }
 
-    buildTypes {
-        release {
-            signingConfig = if (hasReleaseKeys) signingConfigs.getByName("release")
-                else if (allowDebugSigning) signingConfigs.getByName("debug") else null
+    flavorDimensions += "store"
+    productFlavors {
+        create("rustore") {
+            dimension = "store"
+            applicationId = "com.example.delycafe"
+            signingConfig = signingConfigs.findByName("rustoreRelease")
+                ?: if (allowDebugSigning) signingConfigs.getByName("debug") else null
+            manifestPlaceholders["rustorePushProject"] = rustoreProject.ifEmpty { "disabled" }
+            buildConfigField("boolean", "HAS_FIREBASE", firebaseFiles.getValue("rustore").isFile.toString())
+        }
+        create("googleplay") {
+            dimension = "store"
+            applicationId = "com.ver.delycafe"
+            signingConfig = signingConfigs.findByName("googleplayRelease")
+            buildConfigField("boolean", "HAS_FIREBASE", firebaseFiles.getValue("googleplay").isFile.toString())
         }
     }
 }
@@ -80,7 +105,7 @@ kotlin {
 }
 
 dependencies {
-    if (rustoreProject.isNotEmpty()) implementation("ru.rustore.sdk:pushclient:7.2.0")
+    add("rustoreImplementation", "ru.rustore.sdk:pushclient:7.2.0")
 }
 
 flutter {
