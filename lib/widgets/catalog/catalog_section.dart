@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:delycafe/models/catalog_item.dart';
+import 'package:delycafe/models/menu_offers.dart';
+import 'package:delycafe/screens/combo_screen.dart';
 import 'package:delycafe/services/cart_service.dart';
 import 'package:delycafe/services/catalog_repository.dart';
 import 'package:delycafe/services/catalog_sync_service.dart';
@@ -37,6 +39,12 @@ class _CatalogSectionState extends State<CatalogSection> {
   bool _isLoading = true;
 
   String? _selectedCategory;
+  MenuOffers _offers = const MenuOffers();
+
+  Future<void> _refreshOffers() async {
+    final result = await MenuOffers.load();
+    if (mounted) setState(() => _offers = result);
+  }
 
   @override
   void initState() {
@@ -78,6 +86,7 @@ class _CatalogSectionState extends State<CatalogSection> {
   }
 
   Future<void> _silentRefreshFromServer() async {
+    unawaited(_refreshOffers());
     try {
       await CatalogSyncService.instance.refresh();
 
@@ -97,6 +106,7 @@ class _CatalogSectionState extends State<CatalogSection> {
   }
 
   Future<void> _refreshFromServer() async {
+    unawaited(_refreshOffers());
     try {
       await CatalogSyncService.instance.refresh(force: true);
 
@@ -188,6 +198,10 @@ class _CatalogSectionState extends State<CatalogSection> {
   }
 
   void _selectCategory(String category) {
+    if (category == 'Комбо' && _offers.hasCombo) {
+      unawaited(openComboMenu(context, _offers));
+      return;
+    }
     if (_selectedCategory == category) return;
 
     setState(() {
@@ -248,7 +262,10 @@ class _CatalogSectionState extends State<CatalogSection> {
           SliverPersistentHeader(
             pinned: true,
             delegate: _CatalogHeaderDelegate(
-              categories: categories,
+              categories: [
+                if (_offers.hasCombo) 'Комбо',
+                ...categories.where((c) => !_offers.hasCombo || c != 'Комбо'),
+              ],
               selectedCategory: currentCategory,
               onCategorySelected: _selectCategory,
               scrollController: _categoriesScrollController,
@@ -378,6 +395,7 @@ class _CatalogHeaderDelegate extends SliverPersistentHeaderDelegate {
               child: Row(
                 children: categories.map((category) {
                   final selected = category == selectedCategory;
+                  final combo = category == 'Комбо';
 
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -393,9 +411,11 @@ class _CatalogHeaderDelegate extends SliverPersistentHeaderDelegate {
                           vertical: 10,
                         ),
                         decoration: BoxDecoration(
-                          color: selected
-                              ? AppColors.header
-                              : Colors.white.withValues(alpha: 0.9),
+                          color: combo
+                              ? const Color(0xffbdf4de)
+                              : selected
+                                  ? AppColors.header
+                                  : Colors.white.withValues(alpha: 0.9),
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: selected
@@ -403,13 +423,23 @@ class _CatalogHeaderDelegate extends SliverPersistentHeaderDelegate {
                                 : Colors.black.withValues(alpha: 0.08),
                           ),
                         ),
-                        child: Text(
-                          category,
-                          style: TextStyle(
-                            color: selected ? Colors.white : Colors.black87,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (combo) ...[
+                            const Icon(Icons.restaurant_menu_rounded,
+                                size: 18, color: AppColors.header),
+                            const SizedBox(width: 5),
+                          ],
+                          Text(category,
+                              style: TextStyle(
+                                color: combo
+                                    ? AppColors.header
+                                    : selected
+                                        ? Colors.white
+                                        : Colors.black87,
+                                fontWeight:
+                                    combo ? FontWeight.w800 : FontWeight.w600,
+                              )),
+                        ]),
                       ),
                     ),
                   );

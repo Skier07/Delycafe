@@ -130,11 +130,6 @@ class _BirthdayPickerState extends State<BirthdayPicker> {
             TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('Отмена')),
-            if (widget.initial != null)
-              TextButton(
-                  onPressed: () => Navigator.pop(context, ''),
-                  child: const Text('Убрать дату',
-                      style: TextStyle(color: Colors.red))),
           ]),
         ]),
       ),

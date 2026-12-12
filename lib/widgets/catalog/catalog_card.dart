@@ -68,6 +68,7 @@ class _CatalogCardState extends State<CatalogCard> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: ProductDetailScreen.routeSettings,
         builder: (_) => ProductDetailScreen(
           item: widget.item,
         ),

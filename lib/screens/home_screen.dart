@@ -111,32 +111,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted || !context.read<AuthService>().isLoggedIn) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(text),
-        action: SnackBarAction(label: 'Открыть', onPressed: () => _openPush(id)),
+        action:
+            SnackBarAction(label: 'Открыть', onPressed: () => _openPush(id)),
       ));
     };
     await push.start();
     await push.refresh();
   }
 
+  final _handledPushIds = <String>{};
+  int _pushRevision = 0;
+
   Future<void> _openPush(String id) async {
-    if (!mounted) return;
+    if (!mounted || !_handledPushIds.add(id)) return;
+    if (_handledPushIds.length > 64) {
+      _handledPushIds.remove(_handledPushIds.first);
+    }
+    final revision = ++_pushRevision;
     final auth = context.read<AuthService>();
-    await auth.waitForSessionReady();
-    if (!mounted || !auth.isLoggedIn) return;
     try {
+      await auth.waitForSessionReady();
+      if (!mounted || !auth.isLoggedIn || revision != _pushRevision) return;
       final product = await PushService.instance.openedProduct(id);
-      if (product == null || !mounted) return;
+      if (product == null || !mounted || revision != _pushRevision) return;
       final items = await CatalogApiService().fetchProducts();
-      if (!mounted || !auth.isLoggedIn) return;
+      if (!mounted || !auth.isLoggedIn || revision != _pushRevision) return;
       for (final item in items) {
         if (item.id == product) {
-          await Navigator.push(context, MaterialPageRoute(
-            builder: (_) => ProductDetailScreen(item: item),
-          ));
+          await Navigator.pushAndRemoveUntil<void>(
+            context,
+            MaterialPageRoute<void>(
+              settings: ProductDetailScreen.routeSettings,
+              builder: (_) => ProductDetailScreen(item: item),
+            ),
+            (route) =>
+                route.settings.name != ProductDetailScreen.routeSettings.name,
+          );
           return;
         }
       }
     } catch (_) {
+      _handledPushIds.remove(id);
       // The catalog remains available if the campaign or product was removed.
     }
   }

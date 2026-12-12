@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:delycafe/config/api_config.dart';
+import 'package:delycafe/services/api_auth_storage.dart';
 import 'package:delycafe/models/delivery_config.dart';
 import 'package:http/http.dart' as http;
 
@@ -41,10 +42,24 @@ class DeliveryConfigService {
     }
   }
 
-  Future<DeliveryConfig> _request() async {
+  // Never reuse a personalized discount across accounts or public requests.
+  Future<DeliveryConfig> fetchForCheckout({required bool requireFresh}) async {
+    try {
+      return await _request(
+          auth: await ApiAuthStorage.instance.authorizedHeaders());
+    } catch (_) {
+      if (requireFresh) {
+        throw Exception(
+            'Не удалось проверить скидки и доставку. Повторите попытку.');
+      }
+      return _cache ?? DeliveryConfig.fallback();
+    }
+  }
+
+  Future<DeliveryConfig> _request({Map<String, String>? auth}) async {
     final response = await _client.get(
       ApiConfig.uri('/api/orders/delivery-config/'),
-      headers: {'Cache-Control': 'no-cache'},
+      headers: {...?auth, 'Cache-Control': 'no-cache'},
     ).timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) {
       throw const FormatException('Delivery config unavailable');
@@ -57,8 +72,10 @@ class DeliveryConfigService {
     if (config.zones.isEmpty || config.zones.any((zone) => zone.code.isEmpty)) {
       throw const FormatException('Empty delivery zones');
     }
-    _cache = config;
-    _fetchedAt = DateTime.now();
+    if (auth == null) {
+      _cache = config;
+      _fetchedAt = DateTime.now();
+    }
     return config;
   }
 }

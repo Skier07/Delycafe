@@ -45,9 +45,25 @@ class _ProfileNotificationsState extends State<_ProfileNotifications> {
       backgroundColor: Colors.white,
       builder: (_) => BirthdayPicker(initial: _settings?.birthday),
     );
-    if (!mounted || date == null) return;
-    await _update(
-        () => _service.preferences({'birthday': date.isEmpty ? null : date}));
+    if (!mounted || date == null || date.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Сохранить ${birthdayLabel(date)}?'),
+        content: const Text(
+            'Проверьте дату по паспорту. После сохранения изменить её в приложении нельзя.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _update(() => _service.preferences({'birthday': date}));
   }
 
   Future<void> _toggle(bool enabled) async {
@@ -95,7 +111,7 @@ class _ProfileNotificationsState extends State<_ProfileNotifications> {
                     child: const Text('Повторить загрузку'))
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 InkWell(
-                  onTap: _busy ? null : _pick,
+                  onTap: _busy || date != null ? null : _pick,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 44),
                     child: Row(children: [
@@ -106,11 +122,18 @@ class _ProfileNotificationsState extends State<_ProfileNotifications> {
                                   : birthdayLabel(date),
                               style: _valueStyle.copyWith(
                                   color: AppColors.header))),
-                      const Icon(CupertinoIcons.chevron_right,
-                          size: 18, color: AppColors.header),
+                      Icon(
+                          date == null
+                              ? CupertinoIcons.chevron_right
+                              : CupertinoIcons.lock,
+                          size: 18,
+                          color: AppColors.header),
                     ]),
                   ),
                 ),
+                const Text(
+                    'Скидка 20% на один заказ в год — в день рождения, за два дня до и два дня после. Кроме пирогов и доставки. Не суммируется со скидкой самовывоза. При получении покажите паспорт.',
+                    style: _subtleStyle),
                 const Divider(height: 18),
                 Row(children: [
                   const Expanded(

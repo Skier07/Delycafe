@@ -166,7 +166,9 @@ def build_saby_comment(order: Order) -> str:
         lines.append('Время: Как можно скорее')
 
     if order.discount_amount > 0:
-        if order.delivery_type == Order.DeliveryType.PICKUP:
+        if order.birthday_year:
+            lines.append(f'День рождения −20% (в ценах позиций): −{order.discount_amount} ₽. Проверьте паспорт.')
+        elif order.delivery_type == Order.DeliveryType.PICKUP:
             lines.append(
                 f'Скидка самовывоза 5% (в ценах позиций): −{order.discount_amount} ₽'
             )
@@ -180,6 +182,11 @@ def build_saby_comment(order: Order) -> str:
         )
 
     lines.append('Источник: приложение Delycafe')
+    if order.pk:
+        for label, title, quantity in order.items.exclude(offer_label='').values_list(
+            'offer_label', 'product_title', 'quantity',
+        ):
+            lines.append(f'{label} · {title} × {quantity}')
 
     header = '\n'.join(lines)
     customer_comment = (order.comment or '').strip()
@@ -405,7 +412,7 @@ def apply_partial_order_return(
             0,
         )
 
-        products_base = max(int(locked_order.products_total or 0), 1)
+        products_base = locked_order.return_products_base
         returned_sum = 0
         normalized: list[tuple[OrderItem, int]] = []
 
@@ -436,7 +443,7 @@ def apply_partial_order_return(
                     f'ещё {order_item.quantity - already_qty} шт.',
                 )
 
-            line_total = int(order_item.price) * qty
+            line_total = order_item.return_unit_price * qty
             returned_sum += line_total
             normalized.append((order_item, qty))
 
@@ -475,8 +482,8 @@ def apply_partial_order_return(
                 order_item=order_item,
                 quantity=qty,
                 product_title=order_item.product_title,
-                price=order_item.price,
-                total_price=order_item.price * qty,
+                price=order_item.return_unit_price,
+                total_price=order_item.return_unit_price * qty,
             )
 
         if locked_order.customer_id and (earn_reverse or spent_restore):
@@ -577,7 +584,7 @@ def settle_order_return(order_return) -> None:
             0,
         )
 
-        products_base = max(int(locked_order.products_total or 0), 1)
+        products_base = locked_order.return_products_base
         returned_sum = 0
 
         for row in item_rows:
@@ -604,10 +611,10 @@ def settle_order_return(order_return) -> None:
                     f'ещё {order_item.quantity - already_qty} шт.',
                 )
 
-            returned_sum += int(order_item.price) * qty
+            returned_sum += order_item.return_unit_price * qty
             row.product_title = order_item.product_title
-            row.price = order_item.price
-            row.total_price = order_item.price * qty
+            row.price = order_item.return_unit_price
+            row.total_price = row.price * qty
             row.save(
                 update_fields=['product_title', 'price', 'total_price'],
             )
@@ -1065,7 +1072,11 @@ class SabyOrderService:
                 )
 
             unit_cost = item.price
-            if apply_pickup_discount:
+            if order.birthday_year:
+                unit_cost = item.birthday_unit_price
+                if unit_cost is None:
+                    raise SabyOrderError('Не сохранена цена позиции со скидкой в день рождения.')
+            elif apply_pickup_discount:
                 unit_cost = discounted_unit_price(
                     item.price,
                     PICKUP_DISCOUNT_PERCENT,

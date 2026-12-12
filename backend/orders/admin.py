@@ -1,9 +1,157 @@
+from django import forms
 from django.contrib import admin
 from django.db import transaction
+from django.db.models import Prefetch, Q
 from django.utils import timezone
+from catalog.models import Product, ProductVariant
+from .offers import available_products, combo_groups
 from orders.services import OrderReturnError, rollback_order, settle_order_return
 
-from .models import Order, OrderItem, OrderReturn, OrderReturnItem, DeliveryZone, DeliveryInfoSection, DeliveryPriceTier
+from .models import (
+    Combo, ComboSlot, DeliveryInfoSection, DeliveryPriceTier, DeliveryZone, MenuOffer, Order,
+    OrderItem, OrderReturn, OrderReturnItem,
+)
+
+
+class ExistingProductsOnly:
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.many_to_many and field:
+            field.widget.can_add_related = False
+        return field
+
+
+class ComboVisibility:
+    @admin.display(description='Комбо в приложении')
+    def visibility(self, obj):
+        if not obj or not obj.pk:
+            return 'Статус появится после сохранения.'
+        if not obj.enabled:
+            return 'Выключено'
+        groups = combo_groups(obj)
+        if len(groups) < 2:
+            return 'Скрыто. Добавьте минимум две группы.'
+        missing = [label for label, products in groups if not products]
+        if missing:
+            return ('Скрыто. Нет доступных товаров в группах «' + '», «'.join(missing)
+                    + '». Проверьте публикацию, время заказа, цены и коды Saby.')
+        return 'Показывается · ' + ' · '.join(f'{label} ({len(products)})' for label, products in groups)
+
+
+class ComboSlotInline(ExistingProductsOnly, admin.StackedInline):
+    model = ComboSlot
+    filter_horizontal = ('products',)
+    min_num = 2
+    extra = 0
+
+    def get_formset(self, request, obj=None, **kwargs):
+        return super().get_formset(request, obj, validate_min=True, **kwargs)
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        kwargs['queryset'] = Product.objects.select_related('category').order_by('category__title', 'title')
+        field = super().formfield_for_manytomany(db_field, request, **kwargs)
+        field.label_from_instance = lambda p: f'{p.category.title} · {p.title}'
+        return field
+
+
+@admin.register(Combo)
+class ComboAdmin(ComboVisibility, admin.ModelAdmin):
+    list_display = ('title', 'percent', 'visibility')
+    readonly_fields = ('visibility',)
+    inlines = [ComboSlotInline]
+
+
+def gift_problem(product):
+    if product.category.title != 'Пицца':
+        return 'другая категория'
+    if not product.category.is_active or not product.category.show_in_app:
+        return 'категория скрыта'
+    if not product.is_active:
+        return 'товар выключен'
+    if not product.has_variants:
+        return 'выключен выбор размера'
+    active = [v for v in product.small_sizes if v.is_active]
+    if not active:
+        return 'нет активного размера «Маленькая»'
+    if not any(v.saby_id for v in active):
+        return 'у маленькой пиццы нет кода Saby'
+    if not any(v.saby_id and v.price > 0 for v in active):
+        return 'нет положительной цены у размера с кодом Saby'
+    return ''
+
+
+def gift_label(product):
+    problem = gift_problem(product)
+    if problem:
+        return f'№{product.pk} · {product.title} — {problem}'
+    size = next(v for v in product.small_sizes if v.is_active and v.saby_id and v.price > 0)
+    return f'{product.title} · №{product.pk} · {size.price} ₽'
+
+
+class MenuOfferForm(forms.ModelForm):
+    class Meta:
+        model = MenuOffer
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'gifts' not in self.fields:
+            return
+        field = self.fields['gifts']
+        eligible = Q(
+            category__title='Пицца', category__is_active=True, category__show_in_app=True,
+            is_active=True, has_variants=True, variants__title='Маленькая',
+            variants__is_active=True, variants__saby_id__gt=0, variants__price__gt=0,
+        )
+        # Retain saved or just-submitted rows so staff can identify and remove stale choices.
+        if self.instance.pk:
+            eligible |= Q(pk__in=self.instance.gifts.values('pk'))
+        if self.is_bound:
+            submitted = field.widget.value_from_datadict(self.data, self.files, self.add_prefix('gifts'))
+            eligible |= Q(category__title='Пицца', pk__in=[
+                int(v) for v in submitted or [] if str(v).isdecimal() and len(str(v)) <= 18
+            ])
+        field.queryset = Product.objects.filter(eligible).distinct().select_related('category').prefetch_related(
+            Prefetch('variants', queryset=ProductVariant.objects.filter(title='Маленькая'),
+                     to_attr='small_sizes'),
+        ).order_by('title', 'pk')
+        field.label_from_instance = gift_label
+        field.help_text = 'Справа оставьте пиццы для акции. Указана обычная цена маленькой пиццы. В подарок она стоит 0 ₽.'
+
+    def clean_gifts(self):
+        gifts = self.cleaned_data['gifts']
+        if self.cleaned_data.get('gift_enabled'):
+            if not gifts:
+                raise forms.ValidationError('Выберите хотя бы одну пиццу для подарка.')
+            errors = [gift_label(p) for p in gifts if gift_problem(p)]
+            if errors:
+                raise forms.ValidationError(['Перенесите эти позиции влево или исправьте их в каталоге.', *errors])
+        return gifts
+
+
+@admin.register(MenuOffer)
+class MenuOfferAdmin(ExistingProductsOnly, admin.ModelAdmin):
+    form = MenuOfferForm
+    filter_horizontal = ('gifts',)
+    list_display = ('__str__', 'gift_enabled', 'availability')
+    readonly_fields = ('availability',)
+
+    @admin.display(description='В приложении')
+    def availability(self, obj):
+        if not obj or not obj.pk or not obj.gift_enabled:
+            return 'Выключено'
+        count = len(available_products(obj.gifts, 'Пицца'))
+        return f'Доступно пицц на выбор — {count}' if count else 'Скрыто. Нет доступных пицц.'
+
+    fieldsets = (
+        ('Подарок', {
+            'description': 'Одна маленькая пицца за 0 ₽ при покупке двух или более больших пицц.',
+            'fields': ('gift_enabled', 'availability', 'gifts'),
+        }),
+    )
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and not MenuOffer.objects.exists()
 
 
 class OrderItemInline(admin.TabularInline):
@@ -12,6 +160,7 @@ class OrderItemInline(admin.TabularInline):
     can_delete = False
 
     fields = (
+        'offer_label',
         'product_title',
         'variant_title',
         'saby_id',
@@ -20,14 +169,7 @@ class OrderItemInline(admin.TabularInline):
         'total_price',
     )
 
-    readonly_fields = (
-        'product_title',
-        'variant_title',
-        'saby_id',
-        'quantity',
-        'price',
-        'total_price',
-    )
+    readonly_fields = fields
 
 
 class OrderReturnInline(admin.TabularInline):
@@ -132,11 +274,16 @@ class OrderAdmin(admin.ModelAdmin):
         'bonus_spent',
         'bonus_earned',
         'bonus_compensated',
+        'birthday_offer',
         'first_order_discount_applied',
         'total_price',
         'created_at',
         'updated_at',
     )
+
+    @admin.display(description='Скидка ко дню рождения')
+    def birthday_offer(self, obj):
+        return f'20% · {obj.birthday_year} г. · Проверить паспорт' if obj.birthday_year else '—'
 
     fieldsets = (
         (
@@ -174,6 +321,7 @@ class OrderAdmin(admin.ModelAdmin):
                     'products_total',
                     'delivery_price',
                     'discount_amount',
+                    'birthday_offer',
                     'bonus_spent',
                     'bonus_earned',
                     'bonus_compensated',
@@ -431,8 +579,8 @@ class OrderReturnAdmin(admin.ModelAdmin):
             ):
                 item = row.order_item
                 row.product_title = item.product_title
-                row.price = item.price
-                row.total_price = item.price * row.quantity
+                row.price = item.return_unit_price
+                row.total_price = row.price * row.quantity
                 row.save(
                     update_fields=[
                         'product_title',

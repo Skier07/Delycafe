@@ -9,6 +9,7 @@ class OrderHistoryItemSerializer(serializers.ModelSerializer):
         fields = (
             'id',
             'product_title',
+            'offer_label',
             'variant_title',
             'quantity',
             'price',
@@ -54,6 +55,7 @@ class OrderHistorySerializer(serializers.ModelSerializer):
             'products_total',
             'delivery_price',
             'discount_amount',
+            'birthday_year',
             'bonus_spent',
             'bonus_earned',
             'total_price',

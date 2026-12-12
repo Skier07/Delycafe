@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><a href="{% url 'admin:push_campaign_change' campaign.pk %}">← К рассылке №{{ campaign.pk }}</a></p>
+<form method="post">
+  {% csrf_token %}
+  <fieldset class="module aligned">
+    <h2>{{ campaign.title }}</h2>
+    <div class="form-row">{{ preview|linebreaksbr }}</div>
+    {% if campaign.image %}<div class="form-row">Изображение · {{ campaign.image }}</div>{% endif %}
+    {% if campaign.product_id %}<div class="form-row">Откроется товар №{{ campaign.product_id }} · {{ campaign.product }}</div>{% endif %}
+    <div class="form-row">
+      {{ form.customer.errors }}
+      {{ form.customer.label_tag }} {{ form.customer }}
+      <div class="help">Только клиенты с согласием на рассылку и подписанным устройством.</div>
+    </div>
+  </fieldset>
+  <p>Тест придёт на последнее подключённое устройство выбранного клиента. Расписание и статистика не изменятся.</p>
+  {% if campaign.trigger == 'bonus' %}<p>Для примера подставлено 10 бонусов. Баланс не изменится.</p>{% endif %}
+  <div class="submit-row"><input type="submit" class="default" value="Отправить тест"></div>
+</form>
+{% endblock %}

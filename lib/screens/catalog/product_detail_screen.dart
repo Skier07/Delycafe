@@ -15,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 class ProductDetailScreen extends StatefulWidget {
+  static const routeSettings = RouteSettings(name: '/catalog/product');
+
   final CatalogItem item;
 
   const ProductDetailScreen({

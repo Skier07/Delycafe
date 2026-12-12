@@ -2,6 +2,8 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import transaction
+from customers.authentication import get_request_customer
+from .birthday import BIRTHDAY_PERCENT, available_year
 
 from orders.promotions import (
     BONUS_EARN_PERCENT,
@@ -34,8 +36,10 @@ class DeliveryConfigAPIView(APIView):
         )
 
         context = {'zones': {zone.code: zone for zone in zones}}
+        customer = get_request_customer(request)
         response = Response(
             {
+                'birthday_discount_percent': BIRTHDAY_PERCENT if available_year(customer) else 0,
                 'zones': DeliveryZoneSerializer(zones, many=True, context=context).data,
                 'info_sections': DeliveryInfoSectionSerializer(
                     sections,

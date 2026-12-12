@@ -92,11 +92,13 @@ class DeliveryConfig {
   final List<DeliveryInfoSectionConfig> infoSections;
   final PromotionPercents promotions;
   final bool priceAfterDiscounts;
+  final int birthdayDiscountPercent;
 
   const DeliveryConfig({
     required this.zones,
     required this.infoSections,
     this.priceAfterDiscounts = false,
+    this.birthdayDiscountPercent = 0,
     this.promotions = const PromotionPercents(
       earnPercent: 3,
       maxSpendPercent: 25,
@@ -111,6 +113,7 @@ class DeliveryConfig {
 
     return DeliveryConfig(
       priceAfterDiscounts: json['price_basis'] == 'after_discounts',
+      birthdayDiscountPercent: _toInt(json['birthday_discount_percent']),
       zones: zonesJson is List
           ? zonesJson
               .map(

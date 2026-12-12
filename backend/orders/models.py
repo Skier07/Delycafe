@@ -1,9 +1,59 @@
 from django.db import models
+from django.core.validators import MaxValueValidator, MinValueValidator
 
 from customers.models import Customer
 
 
+class MenuOffer(models.Model):
+    gift_enabled = models.BooleanField('Пицца в подарок за две большие', default=False)
+    gifts = models.ManyToManyField('catalog.Product', related_name='+', blank=True, verbose_name='Пиццы в подарок')
+
+    class Meta:
+        verbose_name = 'подарок'
+        verbose_name_plural = 'Подарки'
+
+    def __str__(self):
+        return 'Маленькая пицца за две большие'
+
+
+class Combo(models.Model):
+    legacy_lunch_id = models.PositiveBigIntegerField(null=True, unique=True, editable=False)
+    title = models.CharField('Название комбо', max_length=70)
+    percent = models.PositiveSmallIntegerField(
+        'Скидка, %', default=10, validators=[MinValueValidator(1), MaxValueValidator(90)],
+    )
+    enabled = models.BooleanField('Показывать в приложении', default=False)
+
+    class Meta:
+        verbose_name = 'комбо'
+        verbose_name_plural = 'Конструктор комбо'
+
+    def __str__(self):
+        return self.title
+
+
+class ComboSlot(models.Model):
+    combo = models.ForeignKey(Combo, on_delete=models.CASCADE, related_name='slots')
+    label = models.CharField('Название группы', max_length=50, help_text='Например, «Пицца» или «Напиток».')
+    products = models.ManyToManyField('catalog.Product', related_name='+', verbose_name='Товары на выбор')
+
+    class Meta:
+        ordering = ['pk']
+        verbose_name = 'группу'
+        verbose_name_plural = 'Состав комбо'
+
+    def __str__(self):
+        return self.label
+
+
 class Order(models.Model):
+    birthday_year = models.PositiveSmallIntegerField(null=True, editable=False)
+
+    @property
+    def return_products_base(self):
+        discount = self.discount_amount if self.birthday_year else 0
+        return max(self.products_total - discount, 1)
+
     checkout_key = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     checkout_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     class DeliveryType(models.TextChoices):
@@ -257,6 +307,13 @@ class Order(models.Model):
 
 
 class OrderItem(models.Model):
+    offer_label = models.CharField(max_length=100, blank=True, editable=False)
+    birthday_unit_price = models.PositiveIntegerField(null=True, editable=False)
+
+    @property
+    def return_unit_price(self):
+        return self.price if self.birthday_unit_price is None else self.birthday_unit_price
+
     order = models.ForeignKey(
         Order,
         on_delete=models.CASCADE,

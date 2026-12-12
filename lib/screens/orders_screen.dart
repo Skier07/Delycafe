@@ -315,9 +315,11 @@ class _OrderCard extends StatelessWidget {
             ),
           if (order.discountAmount > 0)
             _PriceRow(
-              title: order.deliveryTypeLabel.toLowerCase().contains('самовывоз')
-                  ? 'Скидка самовывоза'
-                  : 'Скидка',
+              title: order.birthdayDiscount
+                  ? 'День рождения −20%'
+                  : order.deliveryTypeLabel.toLowerCase().contains('самовывоз')
+                      ? 'Скидка самовывоза'
+                      : 'Скидка',
               value: -order.discountAmount,
             ),
           if (AppFeatures.bonusesEnabled && order.bonusSpent > 0)
@@ -386,9 +388,7 @@ class _OrderCard extends StatelessWidget {
                 ),
                 child: Text(
                   catalogReady
-                      ? (canRepeat
-                          ? 'Повторить заказ'
-                          : 'Недоступно в меню')
+                      ? (canRepeat ? 'Повторить заказ' : 'Недоступно в меню')
                       : 'Загрузка меню...',
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,

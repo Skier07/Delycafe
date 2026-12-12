@@ -49,6 +49,8 @@ def send(device, campaign, body, delivery_id):
         'android': {'ttl': '3600s'},
     }
     if device.provider == 'fcm':
+        message['android']['priority'] = 'HIGH'
+        message['android']['notification'] = {'sound': 'default'}
         message['apns'] = {'payload': {'aps': {'sound': 'default'}}}
     try:
         response = requests.post(

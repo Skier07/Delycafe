@@ -1,4 +1,5 @@
 class OrderItem {
+  final String offerLabel;
   final int id;
   final String productTitle;
   final String variantTitle;
@@ -9,6 +10,7 @@ class OrderItem {
   final int totalPrice;
 
   const OrderItem({
+    this.offerLabel = '',
     required this.id,
     required this.productTitle,
     required this.variantTitle,
@@ -21,6 +23,7 @@ class OrderItem {
 
   factory OrderItem.fromJson(Map<String, dynamic> json) {
     return OrderItem(
+      offerLabel: json['offer_label']?.toString() ?? '',
       id: _toInt(json['id']),
       productTitle: json['product_title']?.toString() ?? '',
       variantTitle: json['variant_title']?.toString() ?? '',
@@ -35,7 +38,8 @@ class OrderItem {
   String get titleWithQuantity {
     final variantPart = variantTitle.isNotEmpty ? ' · $variantTitle' : '';
 
-    return '$productTitle$variantPart × $quantity';
+    final prefix = offerLabel.isEmpty ? '' : '$offerLabel · ';
+    return '$prefix$productTitle$variantPart × $quantity';
   }
 
   static int _toInt(dynamic value) {
@@ -70,6 +74,7 @@ class Order {
   final int productsTotal;
   final int deliveryPrice;
   final int discountAmount;
+  final bool birthdayDiscount;
   final int bonusSpent;
   final int bonusEarned;
   final int totalPrice;
@@ -90,6 +95,7 @@ class Order {
     required this.productsTotal,
     required this.deliveryPrice,
     required this.discountAmount,
+    this.birthdayDiscount = false,
     required this.bonusSpent,
     required this.bonusEarned,
     required this.totalPrice,
@@ -121,6 +127,7 @@ class Order {
       productsTotal: _toInt(json['products_total']),
       deliveryPrice: _toInt(json['delivery_price']),
       discountAmount: _toInt(json['discount_amount']),
+      birthdayDiscount: json['birthday_year'] != null,
       bonusSpent: _toInt(json['bonus_spent']),
       bonusEarned: _toInt(json['bonus_earned']),
       totalPrice: _toInt(json['total_price']),

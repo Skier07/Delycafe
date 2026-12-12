@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -45,12 +47,64 @@ class PushTests(TestCase):
     def enable(self):
         return self.prefs(action='enable', provider='fcm', token='test-device')
 
+    def admin_client(self, allowed=True):
+        admin = Client()
+        admin.force_login(get_user_model().objects.create(
+            username='tester', is_staff=True, is_superuser=allowed,
+        ))
+        return admin
+
+    @patch('push.providers.endpoint', return_value=('https://example.test', 'fake'))
+    @patch('push.providers.requests.post')
+    def test_admin_repeat_without_enabling_or_counting(self, post, endpoint):
+        self.enable()
+        self.campaign.enabled = False
+        self.campaign.image = 'https://example.test/test.png'
+        self.campaign.save()
+        admin = self.admin_client()
+        url = reverse('admin:push_campaign_test', args=[self.campaign.pk])
+        change = reverse('admin:push_campaign_change', args=[self.campaign.pk])
+        self.assertContains(admin.get(change), url)
+        self.assertContains(admin.get(url), 'Отправить тест')
+        post.assert_not_called()
+        for status in (200, 200, 500):
+            post.return_value.status_code = status
+            self.assertEqual(admin.post(url, {'customer': self.customer.pk}).status_code, 302)
+        self.assertEqual(post.call_count, 3)
+        message = post.call_args.kwargs['json']['message']
+        self.assertEqual(message['token'], 'test-device')
+        self.assertEqual(message['android']['priority'], 'HIGH')
+        self.assertEqual(message['notification']['image'], self.campaign.image)
+        self.assertEqual(Delivery.objects.filter(event__startswith='test:').count(), 3)
+        delivery = Delivery.objects.filter(accepted_at__isnull=False).first()
+        self.client.post('/api/push/opened/', {'id': str(delivery.pk)}, format='json')
+        delivery.refresh_from_db()
+        self.assertIsNotNone(delivery.opened_at)
+        campaign = admin.get(change).context['original']
+        self.assertFalse(campaign.enabled)
+        self.assertEqual((campaign.accepted_count, campaign.opened_count, campaign.failed_count),
+                         (0, 0, 0))
+
+    @patch('push.providers.send')
+    def test_admin_requires_permission_and_subscription(self, send):
+        url = reverse('admin:push_campaign_test', args=[self.campaign.pk])
+        data = {'customer': self.customer.pk}
+        self.enable()
+        admin = self.admin_client(allowed=False)
+        self.assertEqual(admin.post(url, data).status_code, 403)
+        get_user_model().objects.filter(username='tester').update(is_superuser=True)
+        self.consent(False)
+        self.assertTrue(admin.post(url, data).context['form'].errors)
+        send.assert_not_called()
+
     def test_date_and_auth(self):
         self.assertEqual(self.prefs(birthday='02-29').data['birthday'], '02-29')
         for bad in ['02-30', '12-00', '13-15', '2000-09-10']:
             self.assertEqual(self.prefs(birthday=bad).status_code, 400)
         self.assertEqual(self.prefs().data['birthday'], '02-29')
-        self.assertIsNone(self.prefs(birthday=None).data['birthday'])
+        self.assertEqual(self.prefs(birthday=None).status_code, 400)
+        self.assertEqual(self.prefs(birthday='03-01').status_code, 400)
+        self.assertEqual(self.prefs(birthday='02-29').data['birthday'], '02-29')
         self.client.credentials()
         self.assertIn(self.enable().status_code, [401, 403])
 

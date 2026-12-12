@@ -45,6 +45,9 @@ class PreferencesView(AuthenticatedCustomerAPIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         customer = Customer.objects.select_for_update().get(pk=request.user.pk, is_active=True)
+        saved = Birthday.objects.filter(customer=customer).first()
+        if 'birthday' in data and saved and saved.month_day != data['birthday']:
+            return Response({'detail': 'Дату рождения можно сохранить только один раз.'}, status=400)
         installed = customer.push_devices.filter(pk=data['installation'])
         consent = bool(customer.marketing_consent_at and customer_has_required_consents(customer))
         action = data.get('action')
@@ -61,16 +64,10 @@ class PreferencesView(AuthenticatedCustomerAPIView):
                     pk=data['installation'],
                     defaults=dict(customer=customer, token=data['token'], provider=data['provider']),
                 )
-        if 'birthday' in data:
-            if data['birthday'] is None:
-                Birthday.objects.filter(customer=customer).delete()
-            else:
-                Birthday.objects.update_or_create(
-                    customer=customer, defaults={'month_day': data['birthday']},
-                )
+        if data.get('birthday') and not saved:
+            saved = Birthday.objects.create(customer=customer, month_day=data['birthday'])
         return Response({
-            'birthday': Birthday.objects.filter(customer=customer)
-            .values_list('month_day', flat=True).first(),
+            'birthday': saved.month_day if saved else None,
             'enabled': consent and installed.exists(),
             'consent': consent,
         })

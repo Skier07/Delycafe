@@ -100,6 +100,7 @@ class GuestCheckoutData {
 
 class GuestCheckoutForm extends StatefulWidget {
   final int cartTotal;
+  final List<({int unitPrice, int quantity})> birthdayLines;
   final List<({int unitPrice, int quantity})> cartLines;
   final String? initialName;
   final String? initialAddress;
@@ -113,6 +114,7 @@ class GuestCheckoutForm extends StatefulWidget {
     super.key,
     required this.cartTotal,
     this.cartLines = const [],
+    this.birthdayLines = const [],
     this.initialName,
     this.initialAddress,
     this.initialPhone,
@@ -152,6 +154,8 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
   bool _useBonuses = false;
   bool _isSubmitting = false;
   bool _priceAfterDiscounts = false;
+  int _birthdayPercent = 0;
+  int _configRevision = 0;
   bool _consentNoticeShown = false;
   bool _draftListenersAttached = false;
   Timer? _scheduleTimer;
@@ -220,8 +224,11 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
         widget.firstOrderDiscountAvailable;
   }
 
+  int get _birthdayDiscount =>
+      pickupDiscountForLines(widget.birthdayLines, _birthdayPercent);
+
   int get _pickupDiscount {
-    if (_selectedZoneCode != 'pickup') return 0;
+    if (_selectedZoneCode != 'pickup' || _birthdayDiscount > 0) return 0;
 
     final percent = _promotions.pickupDiscountPercent;
     if (widget.cartLines.isNotEmpty) {
@@ -233,7 +240,10 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
   }
 
   int get _productsAfterDiscount {
-    final after = widget.cartTotal - _firstOrderDiscount - _pickupDiscount;
+    final after = widget.cartTotal -
+        _firstOrderDiscount -
+        _pickupDiscount -
+        _birthdayDiscount;
 
     if (after < 0) return 0;
 
@@ -322,16 +332,17 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
   }
 
   Future<void> _loadDeliveryConfig({bool requireFresh = false}) async {
-    final config = await DeliveryConfigService.instance.fetch(
-      forceRefresh: true,
+    final revision = ++_configRevision;
+    final config = await DeliveryConfigService.instance.fetchForCheckout(
       requireFresh: requireFresh,
     );
 
-    if (!mounted) {
+    if (!mounted || revision != _configRevision) {
       return;
     }
 
     setState(() {
+      _birthdayPercent = config.birthdayDiscountPercent;
       _zones = config.zones;
       _promotions = config.promotions;
       _priceAfterDiscounts = config.priceAfterDiscounts;
@@ -1327,6 +1338,16 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
                   ),
                   const SizedBox(height: 10),
                 ],
+                if (_birthdayDiscount > 0) ...[
+                  _PriceRow(
+                    title: 'День рождения −$_birthdayPercent%',
+                    value: '-$_birthdayDiscount ₽',
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                      'При получении покажите паспорт. Скидка не действует на пироги и доставку и не суммируется со скидкой самовывоза.'),
+                  const SizedBox(height: 10),
+                ],
                 if (_pickupDiscount > 0) ...[
                   _PriceRow(
                     title:
@@ -1809,14 +1830,17 @@ class _PriceRow extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: isTotal ? 18 : 15,
-            fontWeight: isTotal ? FontWeight.w800 : FontWeight.w500,
-            color: Colors.black.withValues(alpha: isTotal ? 1 : 0.65),
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: isTotal ? 18 : 15,
+              fontWeight: isTotal ? FontWeight.w800 : FontWeight.w500,
+              color: Colors.black.withValues(alpha: isTotal ? 1 : 0.65),
+            ),
           ),
         ),
+        const SizedBox(width: 8),
         Text(
           value,
           style: TextStyle(

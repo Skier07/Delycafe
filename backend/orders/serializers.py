@@ -14,6 +14,8 @@ from legal.services import customer_has_required_consents
 from catalog.preorder import cannot_order_message, product_can_order_now
 
 from .catalog_pricing import apply_validated_item_prices, resolve_catalog_product
+from .birthday import BIRTHDAY_PERCENT, available_year
+from .offers import apply_offers
 from .delivery_pricing import (
     calculate_delivery_price,
     delivery_requires_address,
@@ -32,6 +34,7 @@ from .promotions import (
     BONUS_EARN_PERCENT,
     MAX_BONUS_SPEND_PERCENT,
     PICKUP_DISCOUNT_PERCENT,
+    discounted_unit_price,
     pickup_discount_amount,
 )
 
@@ -68,6 +71,10 @@ def phone_order_filter(phone):
 
 
 class OrderItemCreateSerializer(serializers.Serializer):
+    combo_group = serializers.UUIDField(required=False)
+    combo_id = serializers.IntegerField(min_value=1, required=False)
+    combo_slot = serializers.IntegerField(min_value=1, required=False)
+    gift = serializers.BooleanField(required=False)
     product_title = serializers.CharField(max_length=180)
 
     variant_title = serializers.CharField(
@@ -404,12 +411,21 @@ class OrderCreateSerializer(serializers.Serializer):
             price = item_data['price']
             products_total += quantity * price
 
-        discount_amount = 0
         first_order_discount_applied = False
 
-        # Скидка первого заказа отключена. Постоянная скидка — только самовывоз.
-        # Построчно, как cost в Saby — не percent% от всей суммы корзины.
-        if is_pickup_delivery(delivery_type):
+        year = available_year(customer)
+        birthday_prices = [
+            discounted_unit_price(row['price'], BIRTHDAY_PERCENT)
+            if year and row.get('birthday_eligible') else row['price']
+            for row in items_data
+        ]
+        discount_amount = sum(
+            (row['price'] - cost) * row['quantity']
+            for row, cost in zip(items_data, birthday_prices)
+        )
+        if not discount_amount:
+            year = None
+        if not year and is_pickup_delivery(delivery_type):
             discount_amount = pickup_discount_amount(
                 (
                     (item_data['price'], item_data['quantity'])
@@ -454,6 +470,8 @@ class OrderCreateSerializer(serializers.Serializer):
         total_price = paid_products_total + delivery_price
 
         return {
+            'birthday_year': year,
+            'birthday_prices': birthday_prices,
             'products_total': products_total,
             'delivery_price': delivery_price,
             'discount_amount': discount_amount,
@@ -520,6 +538,8 @@ class OrderCreateSerializer(serializers.Serializer):
                     raise serializers.ValidationError({'detail': 'Срок оформления истёк. Повторите заказ.'})
                 return existing
             return self.create(data)
+        if any(row.get('combo_group') or row.get('gift') for row in data['items']):
+            return self.create(data)
         candidate = self._find_reusable_unpaid_order(data['phone'], data['items'])
         if candidate is not None and candidate.customer_id == customer.pk:
             fields = ('customer_name', 'delivery_type', 'address', 'address_locality',
@@ -528,7 +548,8 @@ class OrderCreateSerializer(serializers.Serializer):
             same = all(str(getattr(candidate, field) or '') == str(data.get(field) or '')
                        for field in fields)
             requested = data.get('bonus_spent', 0)
-            if same and requested == candidate.bonus_spent:
+            if (same and requested == candidate.bonus_spent
+                    and (candidate.birthday_year or not available_year(customer))):
                 # Recheck delivery against the saved discounted merchandise amount.
                 base = candidate.products_total - candidate.discount_amount - candidate.bonus_spent
                 if calculate_delivery_price(data['delivery_type'], base if native_delivery_pricing() else candidate.products_total) == candidate.delivery_price:
@@ -584,6 +605,7 @@ class OrderCreateSerializer(serializers.Serializer):
             delivery_type=delivery_type,
         )
 
+        apply_offers(items_data)
         pricing = self._calculate_order_pricing(
             customer=customer,
             items_data=items_data,
@@ -597,6 +619,7 @@ class OrderCreateSerializer(serializers.Serializer):
             products_total=pricing['products_total'],
             delivery_price=pricing['delivery_price'],
             discount_amount=pricing['discount_amount'],
+            birthday_year=pricing['birthday_year'],
             bonus_spent=pricing['bonus_spent'],
             bonus_earned=pricing['bonus_earned'],
             first_order_discount_applied=pricing['first_order_discount_applied'],
@@ -607,12 +630,14 @@ class OrderCreateSerializer(serializers.Serializer):
 
         order_items = []
 
-        for item_data in items_data:
+        for item_data, cost in zip(items_data, pricing['birthday_prices']):
             quantity = item_data['quantity']
             price = item_data['price']
 
             order_items.append(
                 OrderItem(
+                    offer_label=item_data.get('offer_label', ''),
+                    birthday_unit_price=cost if order.birthday_year else None,
                     order=order,
                     product_title=item_data['product_title'],
                     variant_title=item_data.get('variant_title', ''),
@@ -671,6 +696,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         fields = (
             'id',
             'product_title',
+            'offer_label',
             'variant_title',
             'product_api_id',
             'saby_id',
@@ -710,6 +736,7 @@ class OrderSerializer(serializers.ModelSerializer):
             'products_total',
             'delivery_price',
             'discount_amount',
+            'birthday_year',
             'bonus_spent',
             'bonus_earned',
             'first_order_discount_applied',

@@ -1,4 +1,6 @@
 import 'package:delycafe/features/auth/auth_screen.dart';
+import 'package:delycafe/models/menu_offers.dart';
+import 'package:delycafe/screens/combo_screen.dart';
 import 'package:delycafe/exceptions/auth_required_exception.dart';
 import 'package:delycafe/ui/components/glass/glass_back_button.dart';
 import 'dart:async';
@@ -27,6 +29,7 @@ class CheckoutScreens extends StatefulWidget {
 }
 
 class _CheckoutScreensState extends State<CheckoutScreens> {
+  late final _offers = MenuOffers.load();
   @override
   void initState() {
     super.initState();
@@ -109,6 +112,12 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
                   _CartSummaryCard(cart: cart),
+                  if (cart.largePizzas > 0)
+                    FutureBuilder<MenuOffers>(
+                      future: _offers,
+                      builder: (_, snapshot) =>
+                          PizzaGiftCard(snapshot.data?.gifts ?? const []),
+                    ),
                   const SizedBox(height: 24),
                   if (user == null)
                     FilledButton(
@@ -120,6 +129,16 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                     )
                   else
                     GuestCheckoutForm(
+                      key: ValueKey(user.phone),
+                      birthdayLines: [
+                        for (final item in cart.items)
+                          if (item.product.category.trim().toLowerCase() !=
+                              'пироги')
+                            (
+                              unitPrice: item.unitPrice,
+                              quantity: item.quantity
+                            ),
+                      ],
                       cartTotal: cart.totalPrice,
                       cartLines: [
                         for (final item in cart.items)
@@ -333,6 +352,21 @@ class _CartSummaryCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           ...cart.items.map((item) {
+            final group = cart.groupFor(item);
+            if (group.first != item) return const SizedBox.shrink();
+            final unit = group.fold<int>(0, (n, line) => n + line.unitPrice);
+            if (item.gift) {
+              return Row(children: [
+                const Icon(Icons.card_giftcard, color: AppColors.header),
+                const SizedBox(width: 8),
+                Expanded(child: Text(item.displayTitle)),
+                const Text('0 ₽'),
+                IconButton(
+                    tooltip: 'Убрать подарок',
+                    onPressed: () => cart.chooseGift(null),
+                    icon: const Icon(Icons.close)),
+              ]);
+            }
             return Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: Row(
@@ -343,7 +377,7 @@ class _CartSummaryCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          item.displayTitle,
+                          item.comboTitle ?? item.displayTitle,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -352,7 +386,12 @@ class _CartSummaryCard extends StatelessWidget {
                             height: 1.25,
                           ),
                         ),
-                        if (item.displayWeight.isNotEmpty) ...[
+                        if (item.comboGroup != null)
+                          Text(group
+                              .map((line) => line.displayTitle)
+                              .join(' · ')),
+                        if (item.comboGroup == null &&
+                            item.displayWeight.isNotEmpty) ...[
                           const SizedBox(height: 3),
                           Text(
                             item.displayWeight,
@@ -364,7 +403,9 @@ class _CartSummaryCard extends StatelessWidget {
                         ],
                         const SizedBox(height: 4),
                         Text(
-                          '${item.unitPrice} ₽ за шт.',
+                          item.comboGroup == null
+                              ? '$unit ₽ за шт.'
+                              : '$unit ₽ за набор',
                           style: TextStyle(
                             fontSize: 13,
                             color: Colors.black.withValues(alpha: 0.55),
@@ -420,7 +461,7 @@ class _CartSummaryCard extends StatelessWidget {
                   SizedBox(
                     width: 70,
                     child: Text(
-                      '${item.totalPrice} ₽',
+                      '${unit * item.quantity} ₽',
                       textAlign: TextAlign.right,
                       style: const TextStyle(
                         fontSize: 15,

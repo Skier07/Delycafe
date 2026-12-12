@@ -99,6 +99,8 @@ def build_admin_order_email(order: Order) -> tuple[str, str]:
         title = item.product_title
         if item.variant_title:
             title = f'{title} ({item.variant_title})'
+        if item.offer_label:
+            title = f'{item.offer_label} · {title}'
 
         items_lines.append(
             f'- {title} × {item.quantity} — {item.total_price} ₽'
@@ -143,7 +145,8 @@ def build_admin_order_email(order: Order) -> tuple[str, str]:
         *items_lines,
         '',
         f'Стоимость доставки: {order.delivery_price} ₽',
-        f'Скидка: −{order.discount_amount} ₽',
+        (f'День рождения −20%: −{order.discount_amount} ₽. Проверьте паспорт.'
+         if order.birthday_year else f'Скидка: −{order.discount_amount} ₽'),
         f'Списано бонусов: {order.bonus_spent} (−{order.bonus_spent} ₽)',
         f'Итого оплачено: {amount} ₽',
     ]
