@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.db import transaction
 from django.utils import timezone
 
 from customers.models import Customer
@@ -52,6 +53,7 @@ def consent_status_payload(customer: Customer | None) -> dict:
     }
 
 
+@transaction.atomic
 def save_customer_consents(
     *,
     customer: Customer,
@@ -83,10 +85,13 @@ def save_customer_consents(
     if marketing:
         customer.marketing_consent_at = now
         update_fields.append('marketing_consent_at')
-    elif customer.marketing_consent_at is None:
+    else:
         customer.marketing_consent_at = None
+        update_fields.append('marketing_consent_at')
 
     customer.save(update_fields=list(dict.fromkeys(update_fields)))
+    if not marketing:
+        customer.push_devices.all().delete()
     return customer
 
 

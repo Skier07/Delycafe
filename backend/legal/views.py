@@ -66,7 +66,7 @@ class LegalConsentSaveAPIView(AuthenticatedCustomerAPIView):
         terms = bool(request.data.get('terms_accepted'))
         privacy = bool(request.data.get('privacy_accepted'))
         pd_consent = bool(request.data.get('pd_consent_accepted'))
-        marketing = bool(request.data.get('marketing_consent_accepted'))
+        marketing = request.data.get('marketing_consent_accepted') is True
 
         try:
             save_customer_consents(

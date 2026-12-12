@@ -6,6 +6,9 @@ import 'package:delycafe/exceptions/auth_required_exception.dart';
 import 'package:delycafe/features/auth/auth_screen.dart';
 import 'package:delycafe/models/user.dart';
 import 'package:delycafe/screens/account_deletion_screen.dart';
+import 'package:delycafe/screens/legal_policy_screen.dart';
+import 'package:delycafe/services/push_service.dart';
+import 'package:delycafe/widgets/birthday_picker.dart';
 import 'package:delycafe/services/auth_service.dart';
 import 'package:delycafe/ui/components/buttons/auth_button.dart';
 import 'package:delycafe/ui/tokens/app_colors.dart';
@@ -13,6 +16,8 @@ import 'package:delycafe/utils/russian_text_input.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
+part 'profile_notifications.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -104,6 +109,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 style: _valueStyle,
               ),
             ),
+            if (user != null && !auth.needsAccessTokenRefresh)
+              _ProfileNotifications(key: ValueKey(user.phone)),
             if (AppFeatures.bonusesEnabled) ...[
               const SizedBox(height: 12),
               _InfoCard(

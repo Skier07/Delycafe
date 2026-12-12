@@ -4,6 +4,9 @@ from django.urls import reverse
 
 
 MENU_GROUPS = (
+    ('notifications', 'Push-уведомления', (
+        ('push', 'Campaign'),
+    )),
     ('catalog', 'CATALOG', (
         ('catalog', 'Category'), ('catalog', 'Product'), ('catalog', 'NewSabyProduct'),
     )),

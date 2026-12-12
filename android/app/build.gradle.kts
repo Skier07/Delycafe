@@ -7,6 +7,10 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val rustoreProject = providers.gradleProperty("rustorePushProject").orNull.orEmpty().trim()
+val hasFirebase = file("google-services.json").isFile
+if (hasFirebase) apply(plugin = "com.google.gms.google-services")
+
 val releaseKeys = Properties().apply {
     val keyFile = rootProject.file("key.properties")
     if (keyFile.exists()) keyFile.inputStream().use { load(it) }
@@ -24,21 +28,23 @@ gradle.taskGraph.whenReady {
 }
 
 android {
+    buildFeatures { buildConfig = true }
+    sourceSets.getByName("main").java.srcDir(
+        if (rustoreProject.isEmpty()) "src/plain/kotlin" else "src/rustore/kotlin"
+    )
     namespace = "com.example.delycafe"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        buildConfigField("boolean", "HAS_FIREBASE", hasFirebase.toString())
+        manifestPlaceholders["rustorePushProject"] = rustoreProject.ifEmpty { "disabled" }
+        manifestPlaceholders["rustoreEnabled"] = rustoreProject.isNotEmpty().toString()
         applicationId = "com.example.delycafe"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -65,6 +71,16 @@ android {
                 else if (allowDebugSigning) signingConfigs.getByName("debug") else null
         }
     }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    if (rustoreProject.isNotEmpty()) implementation("ru.rustore.sdk:pushclient:7.2.0")
 }
 
 flutter {

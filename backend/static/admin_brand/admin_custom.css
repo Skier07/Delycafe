@@ -540,18 +540,49 @@ input[type="submit"].default,
    Sidebar
    ========================================================== */
 
+/* Let the header and breadcrumbs take their natural height. */
+@media screen and (min-width: 768px) {
+  #container:has(> #main > #nav-sidebar) {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  #container > #main:has(> #nav-sidebar) {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  #main > #nav-sidebar + .content {
+    position: relative;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior-y: contain;
+  }
+}
+
 #nav-sidebar {
-  position: sticky;
-  top: 0;
-  align-self: flex-start;
-  height: 100vh;
-  height: 100dvh;
-  max-height: 100dvh;
+  min-height: 0;
+  align-self: stretch;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #8393ad #edf0f5;
   border-radius: 10px !important;
+}
+
+#nav-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+#nav-sidebar::-webkit-scrollbar-thumb {
+  background: #8393ad;
+  border-radius: 6px;
+}
+
+#nav-sidebar::-webkit-scrollbar-track {
+  background: #edf0f5;
 }
 
 #nav-sidebar .module {

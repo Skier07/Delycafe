@@ -4,6 +4,7 @@ import 'package:delycafe/exceptions/auth_required_exception.dart';
 import 'package:delycafe/models/user.dart';
 import 'package:delycafe/services/api_auth_storage.dart';
 import 'package:delycafe/services/customer_api_service.dart';
+import 'package:delycafe/services/push_service.dart';
 import 'package:delycafe/services/user_profile_cache_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -306,6 +307,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> beginSmsRecovery() async {
+    await PushService.instance.logout();
     await ApiAuthStorage.instance.revokeRefreshToken();
     await ApiAuthStorage.instance.clearCustomerSession();
     _currentUser = null;
@@ -350,6 +352,7 @@ class AuthService extends ChangeNotifier {
 
   Future<void> logout() async {
     final phone = _registeredPhone ?? _currentUser?.phone;
+    await PushService.instance.logout();
 
     _currentUser = null;
     _otpSessionId = null;

@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     'catalog.apps.CatalogConfig',
     'orders',
     'customers',
+    'push',
     'legal',
 ]
 
@@ -149,6 +150,10 @@ LANGUAGE_CODE = 'ru-ru'
 
 TIME_ZONE = 'Asia/Yekaterinburg'
 
+PUSH_FCM_CREDENTIALS = os.getenv('PUSH_FCM_CREDENTIALS', '')
+PUSH_RUSTORE_PROJECT = os.getenv('PUSH_RUSTORE_PROJECT', '')
+PUSH_RUSTORE_TOKEN = os.getenv('PUSH_RUSTORE_TOKEN', '')
+
 USE_I18N = True
 
 USE_TZ = True
@@ -206,6 +211,7 @@ REST_FRAMEWORK = {
         'otp_verify': '60/hour',
         'auth_match': '30/hour',
         'token_refresh': '120/hour',
+        'push_preferences': '120/hour',
     },
 }
 

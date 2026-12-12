@@ -7,6 +7,7 @@ import 'package:delycafe/features/auth/auth_screen.dart';
 import 'package:delycafe/screens/about_screen.dart';
 import 'package:delycafe/screens/addresses_screen.dart';
 import 'package:delycafe/screens/bonuses_screen.dart';
+import 'package:delycafe/screens/catalog/product_detail_screen.dart';
 import 'package:delycafe/screens/checkout_screens.dart';
 import 'package:delycafe/screens/contacts_screen.dart';
 import 'package:delycafe/screens/delivery_screen.dart';
@@ -17,6 +18,8 @@ import 'package:delycafe/screens/profile_screen.dart';
 import 'package:delycafe/services/app_update_service.dart';
 import 'package:delycafe/services/auth_service.dart';
 import 'package:delycafe/services/cart_service.dart';
+import 'package:delycafe/services/catalog_api_service.dart';
+import 'package:delycafe/services/push_service.dart';
 import 'package:delycafe/services/catalog_sync_service.dart';
 import 'package:delycafe/services/jivo_service.dart';
 import 'package:delycafe/services/legal_consent_service.dart';
@@ -60,6 +63,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_connectPush());
       CatalogSyncService.instance.onAppForeground();
       unawaited(_initializeLegalConsent());
       unawaited(_checkForStoreUpdate());
@@ -99,9 +104,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _connectPush() async {
+    final push = PushService.instance;
+    push.onOpen = _openPush;
+    push.onForeground = (id, text) {
+      if (!mounted || !context.read<AuthService>().isLoggedIn) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(text),
+        action: SnackBarAction(label: 'Открыть', onPressed: () => _openPush(id)),
+      ));
+    };
+    await push.start();
+    await push.refresh();
+  }
+
+  Future<void> _openPush(String id) async {
+    if (!mounted) return;
+    final auth = context.read<AuthService>();
+    await auth.waitForSessionReady();
+    if (!mounted || !auth.isLoggedIn) return;
+    try {
+      final product = await PushService.instance.openedProduct(id);
+      if (product == null || !mounted) return;
+      final items = await CatalogApiService().fetchProducts();
+      if (!mounted || !auth.isLoggedIn) return;
+      for (final item in items) {
+        if (item.id == product) {
+          await Navigator.push(context, MaterialPageRoute(
+            builder: (_) => ProductDetailScreen(item: item),
+          ));
+          return;
+        }
+      }
+    } catch (_) {
+      // The catalog remains available if the campaign or product was removed.
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(PushService.instance.refresh());
       CatalogSyncService.instance.onAppForeground();
       unawaited(_refreshProfile(force: true));
       unawaited(_checkForStoreUpdate());
@@ -145,6 +188,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    PushService.instance.onOpen = null;
+    PushService.instance.onForeground = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
