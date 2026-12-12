@@ -30,9 +30,17 @@ PUSH_RUSTORE_TOKEN=
 
 ## 2. Телефоны
 
+В проекте Runner ссылка на `ios/Runner/GoogleService-Info.plist` уже добавлена в Copy Bundle Resources. Повторно добавлять её в Xcode не нужно. До отправки изменений в GitHub задайте в Xcode Cloud → Edit Workflow → Environment → Environment Variables секретную переменную `FIREBASE_IOS_PLIST_BASE64`. Для копирования значения из корня проекта используйте PowerShell.
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'ios/Runner/GoogleService-Info.plist').Path)) | Set-Clipboard
+```
+
+Скрипт `ci_post_clone.sh` восстановит файл и проверит проект и Bundle ID до установки зависимостей.
+
 - Для Android с Google Play Services добавьте клиентский `google-services.json` в `android/app/` до сборки. Его пакет должен совпадать с applicationId.
 - Для альтернативного канала добавьте в пользовательский `GRADLE_USER_HOME/gradle.properties` строку `rustorePushProject=ИДЕНТИФИКАТОР_ПРОЕКТА`. В сборку без этого свойства SDK RuStore не входит. Для сборки Google Play уберите свойство или передайте пустое значение. Когда подключены оба канала, сначала запрашивается токен FCM. При его отсутствии приложение пробует доступный RuStore. Одно устройство регистрирует один токен.
-- Для iPhone зарегистрируйте существующий Bundle ID в Firebase, добавьте `GoogleService-Info.plist` через Xcode в target Runner с копированием в ресурсы приложения. В Apple Developer включите Push Notifications для этого App ID, обновите профиль подписи и загрузите ключ APNs в настройки Cloud Messaging проекта Firebase. В Xcode проверьте Push Notifications и Background Modes → Remote notifications. В архиве для публикации проверьте production entitlement. Для картинок системного уведомления iOS дополнительно потребуется Notification Service Extension. Текущий клиент рассчитан на текстовые уведомления iOS.
+- Для iPhone зарегистрируйте существующий Bundle ID в Firebase, сохраните скачанный файл в `ios/Runner/GoogleService-Info.plist`. В Apple Developer включите Push Notifications для этого App ID, обновите профиль подписи и загрузите ключ APNs в настройки Cloud Messaging проекта Firebase. В Xcode проверьте Push Notifications и Background Modes → Remote notifications. В архиве для публикации проверьте production entitlement. Для картинок системного уведомления iOS дополнительно потребуется Notification Service Extension. Текущий клиент рассчитан на текстовые уведомления iOS.
 - После настройки выполните `flutter pub get`. До публикации проверьте разрешения и открытие уведомления на реальных телефонах, включая закрытое приложение. Системное разрешение запрашивается после включения переключателя в профиле. Дату можно указать или удалить независимо от подписки. При первом подключении нужны обязательные согласия и согласие на рекламные сообщения.
 
 ## 3. Контрольный запуск и расписание
