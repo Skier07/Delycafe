@@ -46,7 +46,9 @@ class PushService {
   void Function(String)? onOpen;
   void Function(String, String)? onForeground;
 
-  Future<void> start() => _ready ??= _initialize();
+  Future<void> start() => _ready ??= _initialize().whenComplete(() {
+        if (!_firebase && !_rustore) _ready = null;
+      });
 
   Future<void> _initialize() async {
     if (!_android && !_apple) return;
@@ -65,7 +67,7 @@ class PushService {
       }
     }
     try {
-      await Firebase.initializeApp();
+      await Firebase.initializeApp().timeout(_timeout);
       _firebase = true;
       FirebaseMessaging.onMessageOpenedApp
           .listen((m) => _open(m.data['delivery_id']));
@@ -77,10 +79,19 @@ class PushService {
       FirebaseMessaging.instance.onTokenRefresh.listen((_) {
         unawaited(refresh());
       }, onError: (Object _) {});
+      // Launch notification delivery can lag behind UIScene initialization.
+      unawaited(_readLaunchNotification());
+    } catch (_) {
+      // A missing Firebase project must not block profile or catalog access.
+    }
+  }
+
+  Future<void> _readLaunchNotification() async {
+    try {
       final initial = await FirebaseMessaging.instance.getInitialMessage();
       _open(initial?.data['delivery_id']);
     } catch (_) {
-      // A missing Firebase project must not block profile or catalog access.
+      // Opening a notification is independent of permission and registration.
     }
   }
 
@@ -94,7 +105,8 @@ class PushService {
     if (!auth.hasCustomerSession) {
       throw const PushUnavailable('Войдите в аккаунт.');
     }
-    final headers = await auth.authorizedHeaders(jsonContentType: true);
+    final headers =
+        await auth.authorizedHeaders(jsonContentType: true).timeout(_timeout);
     final response = await http
         .post(ApiConfig.uri('/api/push/$path/'),
             headers: headers, body: jsonEncode(body))
@@ -135,25 +147,55 @@ class PushService {
     if (!_firebase) return false;
     final messaging = FirebaseMessaging.instance;
     final settings = ask
-        ? await messaging.requestPermission()
-        : await messaging.getNotificationSettings();
+        ? await messaging
+            .requestPermission()
+            .timeout(const Duration(minutes: 1))
+        : await messaging.getNotificationSettings().timeout(_timeout);
     return settings.authorizationStatus == AuthorizationStatus.authorized ||
         settings.authorizationStatus == AuthorizationStatus.provisional;
+  }
+
+  Future<void> _registerApple(FirebaseMessaging messaging) async {
+    // Info.plist disables auto-init until consent and system permission.
+    if (!messaging.isAutoInitEnabled) {
+      await messaging.setAutoInitEnabled(true).timeout(_timeout);
+    }
+    final clock = Stopwatch()..start();
+    while (clock.elapsed < _timeout) {
+      final token = await messaging
+          .getAPNSToken()
+          .timeout(_timeout - clock.elapsed, onTimeout: () => null);
+      if (token != null && token.isNotEmpty) return;
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+    throw const PushUnavailable(
+        'iPhone не получил токен Apple. Проверьте подключение и повторите попытку.');
   }
 
   Future<String?> _firebaseToken() async {
     if (!_firebase) return null;
     try {
       final messaging = FirebaseMessaging.instance;
-      if (_apple) {
-        for (var i = 0; i < 10; i++) {
-          if (await messaging.getAPNSToken() != null) break;
-          await Future<void>.delayed(const Duration(milliseconds: 350));
-        }
-      }
+      if (_apple) await _registerApple(messaging);
       return await messaging.getToken().timeout(_timeout);
+    } on PushUnavailable {
+      rethrow;
+    } on TimeoutException {
+      if (_apple) rethrow;
+      return null;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> _stopAppleRegistration() async {
+    if (!_apple || !_firebase) return;
+    try {
+      await FirebaseMessaging.instance
+          .setAutoInitEnabled(false)
+          .timeout(_timeout);
+    } catch (_) {
+      // Local cleanup must not prevent sign-out.
     }
   }
 
@@ -163,9 +205,10 @@ class PushService {
     if (!value) {
       final settings = await preferences({'action': 'disable'});
       await prefs.remove(_providerKey);
+      await _stopAppleRegistration();
       return settings;
     }
-    await start();
+    await start().timeout(_timeout);
     if (!_firebase && !_rustore) {
       throw const PushUnavailable('Уведомления пока недоступны в этой версии.');
     }
@@ -174,6 +217,7 @@ class PushService {
       throw const PushUnavailable(
           'Разрешите уведомления для Деликафе в настройках телефона.');
     }
+    if (session != _session) throw const PushUnavailable('Войдите в аккаунт.');
     var provider = 'fcm';
     var token = await _firebaseToken();
     if ((token == null || token.isEmpty) && _rustore) {
@@ -193,6 +237,7 @@ class PushService {
       await prefs.setString(_providerKey, provider);
     } else {
       await prefs.remove(_providerKey);
+      await _stopAppleRegistration();
     }
     return result;
   }
@@ -217,6 +262,7 @@ class PushService {
     try {
       final prefs = await SharedPreferences.getInstance();
       final provider = prefs.getString(_providerKey);
+      await _stopAppleRegistration();
       if (provider == null) return;
       await prefs.remove(_providerKey);
       try {

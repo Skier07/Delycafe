@@ -26,11 +26,13 @@ class _ProfileNotificationsState extends State<_ProfileNotifications> {
       if (mounted) setState(() => _settings = result);
     } catch (e) {
       if (!mounted || _settings == null) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(e is PushUnavailable
-            ? e.message
-            : 'Не удалось сохранить. Проверьте соединение.'),
-      ));
+      final message = switch (e) {
+        PushUnavailable() => e.message,
+        TimeoutException() => 'Нет ответа. Попробуйте ещё раз.',
+        _ => 'Не удалось сохранить. Проверьте соединение.',
+      };
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
