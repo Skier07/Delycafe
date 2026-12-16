@@ -1,3 +1,4 @@
+import 'package:delycafe/models/gift_rule.dart';
 import 'dart:async';
 
 import 'package:delycafe/constants/app_features.dart';
@@ -107,6 +108,8 @@ class GuestCheckoutForm extends StatefulWidget {
   final String? initialPhone;
   final List<CustomerAddress> savedAddresses;
   final int availableBonuses;
+  final List<GiftRule> selectedGifts;
+  final bool hasCombo;
   final bool firstOrderDiscountAvailable;
   final FutureOr<void> Function(GuestCheckoutData data) onSubmit;
 
@@ -120,6 +123,8 @@ class GuestCheckoutForm extends StatefulWidget {
     this.initialPhone,
     this.savedAddresses = const [],
     this.availableBonuses = 0,
+    this.selectedGifts = const [],
+    this.hasCombo = false,
     this.firstOrderDiscountAvailable = false,
     required this.onSubmit,
   });
@@ -250,8 +255,17 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
     return after;
   }
 
+  BonusPolicy get _policy =>
+      BonusPolicy(_promotions, widget.selectedGifts, widget.hasCombo);
+
+  int get _expectedEarn => _policy.earn
+      ? (_productsAfterDiscount - _bonusSpent) * _promotions.earnPercent ~/ 100
+      : 0;
+
   int get _maxBonusSpend {
-    if (!AppFeatures.bonusesEnabled || _hasAutomaticFirstOrderDiscount) {
+    if (!_policy.spend ||
+        !AppFeatures.bonusesEnabled ||
+        _hasAutomaticFirstOrderDiscount) {
       return 0;
     }
 
@@ -331,6 +345,12 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
     unawaited(_loadDeliveryConfig());
   }
 
+  @override
+  void didUpdateWidget(covariant GuestCheckoutForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_policy.spend) _useBonuses = false;
+  }
+
   Future<void> _loadDeliveryConfig({bool requireFresh = false}) async {
     final revision = ++_configRevision;
     final config = await DeliveryConfigService.instance.fetchForCheckout(
@@ -345,6 +365,7 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
       _birthdayPercent = config.birthdayDiscountPercent;
       _zones = config.zones;
       _promotions = config.promotions;
+      if (!_policy.spend) _useBonuses = false;
       _priceAfterDiscounts = config.priceAfterDiscounts;
 
       if (!_zones.any((zone) => zone.code == _selectedZoneCode)) {
@@ -1282,20 +1303,28 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
               _DiscountInfoCard(
                 discountAmount: _firstOrderDiscount,
               )
-            else if (AppFeatures.bonusesEnabled)
-              _BonusSpendCard(
-                availableBonuses: widget.availableBonuses,
-                bonusSpent: _bonusSpent,
-                maxSpendPercent: _promotions.maxSpendPercent,
-                useBonuses: _useBonuses,
-                onChanged: widget.availableBonuses > 0 && _maxBonusSpend > 0
-                    ? (value) {
-                        setState(() {
-                          _useBonuses = value;
-                        });
-                      }
-                    : null,
-              ),
+            else if (AppFeatures.bonusesEnabled) ...[
+              if (_policy.notice.isNotEmpty)
+                Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(_policy.notice,
+                        style: const TextStyle(
+                            color: AppColors.header, fontSize: 14))),
+              if (_policy.spend)
+                _BonusSpendCard(
+                  availableBonuses: widget.availableBonuses,
+                  bonusSpent: _bonusSpent,
+                  maxSpendPercent: _promotions.maxSpendPercent,
+                  useBonuses: _useBonuses,
+                  onChanged: widget.availableBonuses > 0 && _maxBonusSpend > 0
+                      ? (value) {
+                          setState(() {
+                            _useBonuses = value;
+                          });
+                        }
+                      : null,
+                ),
+            ],
             const SizedBox(height: 24),
           ],
           const _BlockTitle('Комментарий'),
@@ -1361,6 +1390,11 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
                     title: 'Списано бонусов',
                     value: '-$_bonusSpent ₽',
                   ),
+                  const SizedBox(height: 10),
+                ],
+                if (AppFeatures.bonusesEnabled && _expectedEarn > 0) ...[
+                  _PriceRow(
+                      title: 'Бонусы после оплаты', value: '+$_expectedEarn'),
                   const SizedBox(height: 10),
                 ],
                 _PriceRow(

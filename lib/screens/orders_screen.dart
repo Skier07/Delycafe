@@ -137,11 +137,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 16,
-        title: Row(
+        title: const Row(
           children: [
-            const GlassBackButton(),
-            const SizedBox(width: 12),
-            const Text(
+            GlassBackButton(),
+            SizedBox(width: 12),
+            Text(
               'История заказов',
               style: TextStyle(
                 color: Colors.white,
@@ -316,7 +316,7 @@ class _OrderCard extends StatelessWidget {
           if (order.discountAmount > 0)
             _PriceRow(
               title: order.birthdayDiscount
-                  ? 'День рождения −20%'
+                  ? 'День рождения −${order.birthdayPercent}%'
                   : order.deliveryTypeLabel.toLowerCase().contains('самовывоз')
                       ? 'Скидка самовывоза'
                       : 'Скидка',

@@ -74,6 +74,7 @@ class Order {
   final int productsTotal;
   final int deliveryPrice;
   final int discountAmount;
+  final int birthdayPercent;
   final bool birthdayDiscount;
   final int bonusSpent;
   final int bonusEarned;
@@ -96,6 +97,7 @@ class Order {
     required this.deliveryPrice,
     required this.discountAmount,
     this.birthdayDiscount = false,
+    this.birthdayPercent = 20,
     required this.bonusSpent,
     required this.bonusEarned,
     required this.totalPrice,
@@ -127,6 +129,7 @@ class Order {
       productsTotal: _toInt(json['products_total']),
       deliveryPrice: _toInt(json['delivery_price']),
       discountAmount: _toInt(json['discount_amount']),
+      birthdayPercent: (json['birthday_percent'] as num?)?.toInt() ?? 20,
       birthdayDiscount: json['birthday_year'] != null,
       bonusSpent: _toInt(json['bonus_spent']),
       bonusEarned: _toInt(json['bonus_earned']),

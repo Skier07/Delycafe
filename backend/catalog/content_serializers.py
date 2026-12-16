@@ -9,7 +9,15 @@ from catalog.placeholders import (
 )
 
 
-class ContentPostSerializer(serializers.ModelSerializer):
+class PromotionSerializer(serializers.ModelSerializer):
+    @property
+    def promotion_values(self):
+        if not hasattr(self, '_promotion_values'):
+            self._promotion_values = promotion_placeholder_values()
+        return self._promotion_values
+
+
+class ContentPostSerializer(PromotionSerializer):
     cover_image = serializers.SerializerMethodField()
     body_lines = serializers.SerializerMethodField()
     plain_text = serializers.SerializerMethodField()
@@ -42,7 +50,7 @@ class ContentPostSerializer(serializers.ModelSerializer):
 
     def get_body_lines(self, obj):
         lines = resolved_lines(obj.body)
-        values = promotion_placeholder_values()
+        values = self.promotion_values
         substituted = substitute_content_lines(lines, values)
 
         request = self.context.get('request')
@@ -56,11 +64,11 @@ class ContentPostSerializer(serializers.ModelSerializer):
     def get_plain_text(self, obj):
         return substitute_placeholders(
             obj.plain_text or '',
-            promotion_placeholder_values(),
+            self.promotion_values,
         )
 
 
-class AppPageContentSerializer(serializers.ModelSerializer):
+class AppPageContentSerializer(PromotionSerializer):
     body_lines = serializers.SerializerMethodField()
     plain_text = serializers.SerializerMethodField()
     placeholders = serializers.SerializerMethodField()
@@ -79,14 +87,14 @@ class AppPageContentSerializer(serializers.ModelSerializer):
     def get_body_lines(self, obj):
         return substitute_content_lines(
             resolved_lines(obj.body),
-            promotion_placeholder_values(),
+            self.promotion_values,
         )
 
     def get_plain_text(self, obj):
         return substitute_placeholders(
             obj.plain_text or '',
-            promotion_placeholder_values(),
+            self.promotion_values,
         )
 
     def get_placeholders(self, obj):
-        return promotion_placeholder_values()
+        return self.promotion_values

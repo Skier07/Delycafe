@@ -89,6 +89,7 @@ def apply_validated_item_prices(items_data: list[dict]) -> list[dict]:
     for item in items_data:
         product, variant, selected = _resolve_item(item)
         result.append({**item, 'price': int(selected.price),
+                       'catalog_category_id': product.category_id,
                        'catalog_category': product.category.title.strip().casefold(),
                        'birthday_eligible': product.category.title.strip().casefold() != 'пироги',
                        'product_api_id': f'api_{product.pk}',

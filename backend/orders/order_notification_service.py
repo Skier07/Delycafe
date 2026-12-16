@@ -145,7 +145,7 @@ def build_admin_order_email(order: Order) -> tuple[str, str]:
         *items_lines,
         '',
         f'Стоимость доставки: {order.delivery_price} ₽',
-        (f'День рождения −20%: −{order.discount_amount} ₽. Проверьте паспорт.'
+        (f'День рождения −{order.birthday_percent}%: −{order.discount_amount} ₽. Проверьте паспорт.'
          if order.birthday_year else f'Скидка: −{order.discount_amount} ₽'),
         f'Списано бонусов: {order.bonus_spent} (−{order.bonus_spent} ₽)',
         f'Итого оплачено: {amount} ₽',

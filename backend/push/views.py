@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.db import transaction
 from django.utils import timezone
+from orders.models import BonusProgram
 from rest_framework import serializers
 from rest_framework.response import Response
 
@@ -67,6 +68,7 @@ class PreferencesView(AuthenticatedCustomerAPIView):
         if data.get('birthday') and not saved:
             saved = Birthday.objects.create(customer=customer, month_day=data['birthday'])
         return Response({
+            'promotions': BonusProgram.current().public(),
             'birthday': saved.month_day if saved else None,
             'enabled': consent and installed.exists(),
             'consent': consent,

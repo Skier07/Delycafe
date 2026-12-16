@@ -1,4 +1,4 @@
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from catalog.placeholders import (
     promotion_placeholder_values,
@@ -6,7 +6,7 @@ from catalog.placeholders import (
 )
 
 
-class PlaceholderTests(SimpleTestCase):
+class PlaceholderTests(TestCase):
     def test_substitutes_promotion_percents(self):
         values = promotion_placeholder_values()
         text = (

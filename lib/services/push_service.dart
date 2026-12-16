@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:delycafe/models/content_post.dart';
 import 'dart:convert';
 
 import 'package:delycafe/config/api_config.dart';
@@ -12,12 +13,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 class PushPreferences {
+  final PromotionPercents promotions;
   final String? birthday;
   final bool enabled;
   final bool consent;
 
   PushPreferences(Map<String, dynamic> data)
-      : birthday = data['birthday'] as String?,
+      : promotions = PromotionPercents.fromJson(data['promotions']),
+        birthday = data['birthday'] as String?,
         enabled = data['enabled'] == true,
         consent = data['consent'] == true;
 }

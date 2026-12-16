@@ -29,10 +29,43 @@ class CheckoutScreens extends StatefulWidget {
 }
 
 class _CheckoutScreensState extends State<CheckoutScreens> {
-  late final _offers = MenuOffers.load();
+  late Future<MenuOffers> _offers;
+  String? _phone;
+  late final AppLifecycleListener _lifecycle;
+
+  void _loadOffers() {
+    final request = MenuOffers.load();
+    _offers = request;
+    request.then((offers) {
+      if (!mounted || request != _offers || offers.promotions == null) return;
+      context.read<CartService>().refreshGiftRules(offers.giftRules);
+    });
+  }
+
+  void _refreshOffers() {
+    if (mounted) setState(_loadOffers);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final phone = Provider.of<AuthService>(context).currentUser?.phone ?? '';
+    if (_phone != phone) {
+      _phone = phone;
+      _loadOffers();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refreshOffers);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -81,11 +114,11 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
         elevation: 0,
         toolbarHeight: 64,
         titleSpacing: 16,
-        title: Row(
+        title: const Row(
           children: [
-            const GlassBackButton(),
-            const SizedBox(width: 12),
-            const Text(
+            GlassBackButton(),
+            SizedBox(width: 12),
+            Text(
               'Оформление заказа',
               style: TextStyle(
                 color: Colors.white,
@@ -112,12 +145,25 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
                   _CartSummaryCard(cart: cart),
-                  if (cart.largePizzas > 0)
-                    FutureBuilder<MenuOffers>(
-                      future: _offers,
-                      builder: (_, snapshot) =>
-                          PizzaGiftCard(snapshot.data?.gifts ?? const []),
-                    ),
+                  FutureBuilder<MenuOffers>(
+                    future: _offers,
+                    builder: (_, snapshot) {
+                      final offers = snapshot.data;
+                      if (offers == null || offers.promotions == null) {
+                        return const SizedBox.shrink();
+                      }
+                      final rules = offers.giftRules;
+                      return Column(children: [
+                        if (!cart.giftsValid(rules))
+                          const Padding(
+                              padding: EdgeInsets.only(top: 12),
+                              child: Text(
+                                  'Условия акции изменились. Уберите недоступный подарок из корзины и проверьте выбор.')),
+                        for (final rule in rules)
+                          GiftCard(rule, offers.promotions!),
+                      ]);
+                    },
+                  ),
                   const SizedBox(height: 24),
                   if (user == null)
                     FilledButton(
@@ -149,6 +195,8 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                       initialPhone: user.phone,
                       savedAddresses: user.addresses,
                       availableBonuses: user.bonusBalance,
+                      selectedGifts: cart.selectedGifts,
+                      hasCombo: cart.hasCombo,
                       firstOrderDiscountAvailable:
                           user.firstOrderDiscountAvailable,
                       onSubmit: (data) async {
@@ -182,8 +230,12 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                           marketingConsentAccepted:
                               legalConsent.marketingAccepted,
                         )
-                            .onError<AuthRequiredException>(
-                                (error, stack) async {
+                            .onError<Exception>((error, stack) {
+                          if (cartService.selectedGifts.isNotEmpty) {
+                            _refreshOffers();
+                          }
+                          throw error;
+                        }).onError<AuthRequiredException>((error, stack) async {
                           if (!context.mounted) throw error;
                           await context.read<AuthService>().logout();
                           if (context.mounted) {
@@ -363,7 +415,7 @@ class _CartSummaryCard extends StatelessWidget {
                 const Text('0 ₽'),
                 IconButton(
                     tooltip: 'Убрать подарок',
-                    onPressed: () => cart.chooseGift(null),
+                    onPressed: () => cart.decreaseCartItem(item),
                     icon: const Icon(Icons.close)),
               ]);
             }

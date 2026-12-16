@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'package:delycafe/models/content_post.dart';
+import 'package:delycafe/models/gift_rule.dart';
+import 'package:delycafe/services/api_auth_storage.dart';
 import 'package:delycafe/config/api_config.dart';
 import 'package:delycafe/models/cart_item.dart';
 import 'package:delycafe/models/catalog_item.dart';
@@ -13,6 +16,10 @@ class MenuOffers {
   final int percent;
   final List<List<CatalogItem>> groups;
   final List<CatalogItem> gifts;
+  final List<GiftRule> rules;
+  final PromotionPercents? promotions;
+  List<GiftRule> get giftRules =>
+      [if (gifts.isNotEmpty) GiftRule.pizza(gifts), ...rules];
   const MenuOffers(
       {this.id,
       this.labels = const ['Суп', 'Салат', 'Напиток'],
@@ -21,6 +28,8 @@ class MenuOffers {
       this.title = '',
       this.percent = 0,
       this.groups = const [],
+      this.rules = const [],
+      this.promotions,
       this.gifts = const []});
 
   bool get valid =>
@@ -35,8 +44,11 @@ class MenuOffers {
 
   static Future<MenuOffers> load() async {
     try {
+      final auth = ApiAuthStorage.instance;
+      final headers =
+          auth.hasCustomerSession ? await auth.authorizedHeaders() : null;
       final response = await http
-          .get(ApiConfig.uri('/api/orders/offers/'))
+          .get(ApiConfig.uri('/api/orders/offers/'), headers: headers)
           .timeout(const Duration(seconds: 8));
       if (response.statusCode != 200) return const MenuOffers();
       final data =
@@ -45,6 +57,11 @@ class MenuOffers {
           .map((r) => CatalogItem.fromJson(r as Map<String, dynamic>))
           .toList();
       return MenuOffers(
+          promotions: PromotionPercents.fromJson(data['promotions']),
+          rules: [
+            for (final row in data['gift_rules'] as List? ?? [])
+              GiftRule.fromJson(row)
+          ],
           custom: [
             for (final row in data['combos'] as List? ?? [])
               MenuOffers(

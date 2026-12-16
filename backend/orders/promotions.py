@@ -6,7 +6,7 @@ BonusTransaction). API баланса Presto по телефону у Saby по�
 
 В Presto локальные бонусы передаются скидкой в cost товаров при order/create.
 Бонусная программа Saby не используется.
-Скидка самовывоза 5%: в приложении; в Presto уходит в cost позиций
+Скидка самовывоза задаётся в админке и передаётся в Presto в cost позиций
 (акция Saby на API-заказы ненадёжна — иначе разрыв суммы и нет чека АТОЛ).
 
 Округление самовывоза — построчно (как на кассе):
@@ -20,19 +20,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Sequence
 
-# Бонусы включены: списание в приложении + скидка в ценах Saby.
-APP_BONUSES_ENABLED = True
-
 # Скидка 20% на первый заказ отключена и нигде не применяется.
 APP_FIRST_ORDER_DISCOUNT_ENABLED = False
 
-# Процент начисления в приложении.
-BONUS_EARN_PERCENT = 3
-
-# Максимум списания бонусами от суммы товаров после скидок.
-MAX_BONUS_SPEND_PERCENT = 25
-
-# Постоянная скидка при самовывозе.
+# Значение по умолчанию для старых вызовов. Заказ хранит свой процент.
 PICKUP_DISCOUNT_PERCENT = 5
 
 

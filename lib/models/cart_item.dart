@@ -1,6 +1,9 @@
 import 'package:delycafe/models/catalog_item.dart';
 
+import 'package:delycafe/models/gift_rule.dart';
+
 class CartItem {
+  final GiftRule? giftRule;
   final CatalogItem product;
   final ProductVariant? variant;
   int quantity;
@@ -21,6 +24,7 @@ class CartItem {
     this.comboTitle,
     this.comboPercent = 0,
     this.gift = false,
+    this.giftRule,
   });
 
   int get regularPrice => variant?.price ?? product.price;

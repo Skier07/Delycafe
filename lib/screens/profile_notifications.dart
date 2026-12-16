@@ -100,6 +100,13 @@ class _ProfileNotificationsState extends State<_ProfileNotifications> {
   Widget build(BuildContext context) {
     final settings = _settings;
     final date = settings?.birthday;
+    final promo = settings?.promotions;
+    final days = [
+      if (promo != null && promo.daysBefore > 0)
+        'за ${promo.daysBefore} дн. до',
+      'в день рождения',
+      if (promo != null && promo.daysAfter > 0) '${promo.daysAfter} дн. после'
+    ].join(', ');
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: _InfoCard(
@@ -133,9 +140,10 @@ class _ProfileNotificationsState extends State<_ProfileNotifications> {
                     ]),
                   ),
                 ),
-                const Text(
-                    'Скидка 20% на один заказ в год — в день рождения, за два дня до и два дня после. Кроме пирогов и доставки. Не суммируется со скидкой самовывоза. При получении покажите паспорт.',
-                    style: _subtleStyle),
+                if (promo != null && promo.birthdayPercent > 0)
+                  Text(
+                      'Скидка ${promo.birthdayPercent}% на один заказ в год — $days. Кроме пирогов и доставки. Не суммируется со скидкой самовывоза. При получении покажите паспорт.',
+                      style: _subtleStyle),
                 const Divider(height: 18),
                 Row(children: [
                   const Expanded(

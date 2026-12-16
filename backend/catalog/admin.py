@@ -709,7 +709,8 @@ class ContentPostAdmin(admin.ModelAdmin):
                 'fields': ('body',),
                 'description': (
                     'Плейсхолдеры: {{earn_percent}}, {{max_spend_percent}}, '
-                    '{{pickup_discount_percent}} — цифры из настроек промо.'
+                    '{{pickup_discount_percent}}, {{birthday_percent}}, {{days_before}}, {{days_after}} '
+                    '— значения из раздела «Бонусная программа».'
                 ),
             },
         ),

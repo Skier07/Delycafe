@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:delycafe/models/gift_rule.dart';
+import 'package:delycafe/models/content_post.dart';
 import 'package:delycafe/models/cart_item.dart';
 import 'package:delycafe/models/catalog_item.dart';
 import 'package:delycafe/models/menu_offers.dart';
@@ -18,12 +22,14 @@ const _hero = BoxDecoration(
         end: Alignment.bottomRight),
     borderRadius: BorderRadius.all(Radius.circular(24)));
 
-Widget _photo(CatalogItem p, double size) => ProductImage(
-    image: p.image,
-    variants: p.imageVariants[p.image] ?? const [],
-    width: size,
-    height: size,
-    fit: BoxFit.contain);
+Widget _photo(CatalogItem p, double size) => SizedBox.square(
+    dimension: size,
+    child: ProductImage(
+        image: p.image,
+        variants: p.imageVariants[p.image] ?? const [],
+        width: size,
+        height: size,
+        fit: BoxFit.contain));
 
 Future<void> openComboMenu(BuildContext context, MenuOffers offers) async {
   final options = offers.options;
@@ -91,7 +97,7 @@ class _ComboScreenState extends State<ComboScreen> {
         title: widget.offers.labels[index],
         details: details);
     if (!mounted || item == null) return;
-    HapticFeedback.selectionClick();
+    unawaited(HapticFeedback.selectionClick());
     setState(() => selected[index] = item);
   }
 
@@ -239,8 +245,8 @@ Future<CartItem?> _choose(BuildContext context, List<CatalogItem> products,
     int percent = 0,
     bool details = false,
     bool gift = false}) {
-  CatalogItem? focus = details ? current?.product : null;
-  ProductVariant? variant = current?.variant;
+  var focus = details ? current?.product : null;
+  var variant = current?.variant;
   return showModalBottomSheet<CartItem>(
       context: context,
       useSafeArea: true,
@@ -396,69 +402,122 @@ Future<CartItem?> _choose(BuildContext context, List<CatalogItem> products,
           }));
 }
 
-class PizzaGiftCard extends StatelessWidget {
-  final List<CatalogItem> gifts;
-  const PizzaGiftCard(this.gifts, {super.key});
+class GiftCard extends StatelessWidget {
+  final GiftRule rule;
+  final PromotionPercents promotions;
+  const GiftCard(this.rule, this.promotions, {super.key});
+
   @override
   Widget build(BuildContext context) {
     final cart = context.watch<CartService>();
-    if (cart.largePizzas == 0 || gifts.isEmpty) return const SizedBox.shrink();
-    final active = cart.largePizzas >= 2;
-    final gift = cart.items.where((i) => i.gift).firstOrNull;
+    final items = cart.items;
+    final count = rule.count(items);
+    if (rule.gifts.isEmpty || (rule.id == 0 && count == 0)) {
+      return const SizedBox.shrink();
+    }
+    final selected = items.where((i) => i.giftRule?.id == rule.id).toList();
+    final active = rule.eligible(items) && cart.compatible(rule);
+    final remaining = rule.minTotal - cart.totalPrice;
+    final details = [
+      if (!cart.compatible(rule))
+        'Для этой акции уберите другой подарок'
+      else if (!rule.allowCombo && cart.hasCombo)
+        'Акция недоступна с комбо'
+      else ...[
+        if (count < rule.quantity) 'Подходит $count из ${rule.quantity} шт.',
+        if (remaining > 0) 'До подарка ещё $remaining ₽',
+      ],
+    ];
+    final policy =
+        BonusPolicy(promotions, [...cart.selectedGifts, rule], cart.hasCombo);
+    final currentPolicy =
+        BonusPolicy(promotions, cart.selectedGifts, cart.hasCombo);
+    Future<void> pick([CartItem? replace]) async {
+      final picked = await _choose(context, rule.gifts,
+          current: replace, gift: true, title: rule.title);
+      if (context.mounted && picked != null) {
+        cart.chooseGift(rule, picked, replace: replace);
+      }
+    }
+
     return Container(
         margin: const EdgeInsets.only(top: 14),
         decoration: _hero,
         padding: const EdgeInsets.all(16),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (rule.banner.isNotEmpty)
+            ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.network(rule.banner,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink())),
           Row(children: [
             Expanded(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  const Text('ПИЦЦА В ПОДАРОК',
-                      style: TextStyle(
+                  Text(
+                      rule.limit > 1
+                          ? 'ПОДАРКИ  ·  ${selected.length} / ${rule.limit}'
+                          : 'ПОДАРОК  ·  0 ₽',
+                      style: const TextStyle(
                           color: _mint,
-                          fontSize: 12,
                           fontWeight: FontWeight.w800,
+                          fontSize: 12,
                           letterSpacing: 1)),
                   const SizedBox(height: 6),
-                  Text(
-                      gift?.displayTitle ??
-                          (active
-                              ? 'Выберите маленькую пиццу'
-                              : 'Ещё одна большая — и маленькая в подарок'),
+                  Text(rule.title,
                       style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 18,
+                          fontSize: 19,
                           fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Text(
-                      gift != null
-                          ? '0 ₽  ·  Экономия ${gift.regularPrice} ₽'
-                          : active
-                              ? 'Две большие уже в корзине'
-                              : '1 из 2 больших пицц',
-                      style: const TextStyle(color: _mint)),
+                  if (rule.condition.isNotEmpty)
+                    Text(rule.condition, style: const TextStyle(color: _mint)),
                 ])),
-            _photo(gift?.product ?? gifts.first, 90),
+            _photo(selected.firstOrNull?.product ?? rule.gifts.first, 86),
           ]),
-          const SizedBox(height: 12),
-          if (active)
-            FilledButton(
-                style: FilledButton.styleFrom(
-                    backgroundColor: _mint, foregroundColor: _ink),
-                onPressed: () async {
-                  final picked = await _choose(context, gifts,
-                      current: gift, gift: true, title: 'Пицца в подарок');
-                  if (context.mounted && picked != null)
-                    cart.chooseGift(picked);
-                },
-                child:
-                    Text(gift == null ? 'Выбрать подарок' : 'Заменить подарок'))
-          else
-            const LinearProgressIndicator(
-                value: .5, color: _mint, backgroundColor: Colors.white24),
+          if (rule.description.isNotEmpty)
+            Text(rule.description, style: const TextStyle(color: Colors.white)),
+          if (!active) ...[
+            const SizedBox(height: 8),
+            Text(details.join(' · '),
+                style: const TextStyle(color: Colors.white)),
+            if (cart.compatible(rule) &&
+                (rule.allowCombo || !cart.hasCombo)) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                  value: remaining > 0
+                      ? cart.totalPrice / rule.minTotal
+                      : (count / rule.quantity).clamp(0, 1).toDouble(),
+                  color: _mint,
+                  backgroundColor: Colors.white24),
+            ],
+          ] else ...[
+            if (policy.notice != currentPolicy.notice && selected.isEmpty)
+              Text(policy.selectionNotice,
+                  style: const TextStyle(color: Colors.white)),
+            for (final gift in selected)
+              Row(children: [
+                Expanded(
+                    child: Text(gift.displayTitle,
+                        style: const TextStyle(color: Colors.white))),
+                TextButton(
+                    onPressed: () => pick(gift),
+                    child:
+                        const Text('Заменить', style: TextStyle(color: _mint))),
+              ]),
+            if (selected.length < rule.limit)
+              Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: _mint, foregroundColor: _ink),
+                      onPressed: () => pick(),
+                      child: Text(selected.isEmpty
+                          ? 'Выбрать подарок'
+                          : 'Выбрать ещё'))),
+          ]
         ]));
   }
 }

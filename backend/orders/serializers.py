@@ -14,7 +14,7 @@ from legal.services import customer_has_required_consents
 from catalog.preorder import cannot_order_message, product_can_order_now
 
 from .catalog_pricing import apply_validated_item_prices, resolve_catalog_product
-from .birthday import BIRTHDAY_PERCENT, available_year
+from .birthday import available_year
 from .offers import apply_offers
 from .delivery_pricing import (
     calculate_delivery_price,
@@ -27,13 +27,9 @@ from .delivery_pricing import (
 )
 from .saby_delivery_sync import DeliverySyncError, sync_delivery_tariffs
 from .delivery_schedule import validate_order_delivery_window
-from .models import Order, OrderItem
+from .models import BonusProgram, Order, OrderItem
 from .promotions import (
-    APP_BONUSES_ENABLED,
     APP_FIRST_ORDER_DISCOUNT_ENABLED,
-    BONUS_EARN_PERCENT,
-    MAX_BONUS_SPEND_PERCENT,
-    PICKUP_DISCOUNT_PERCENT,
     discounted_unit_price,
     pickup_discount_amount,
 )
@@ -75,6 +71,7 @@ class OrderItemCreateSerializer(serializers.Serializer):
     combo_id = serializers.IntegerField(min_value=1, required=False)
     combo_slot = serializers.IntegerField(min_value=1, required=False)
     gift = serializers.BooleanField(required=False)
+    gift_rule = serializers.IntegerField(min_value=1, required=False)
     product_title = serializers.CharField(max_length=180)
 
     variant_title = serializers.CharField(
@@ -404,6 +401,21 @@ class OrderCreateSerializer(serializers.Serializer):
         delivery_type,
         requested_bonus_spent,
     ):
+        program = BonusProgram.current()
+        can_spend = can_earn = program.enabled
+        for row in items_data:
+            if row.get('combo_group'):
+                can_spend &= program.combo_spend
+                can_earn &= program.combo_earn
+            if row.get('gift'):
+                rule = row.get('_rule')
+                can_spend &= program.gift_spend if not rule or rule.allow_spend is None else rule.allow_spend
+                can_earn &= program.gift_earn if not rule or rule.allow_earn is None else rule.allow_earn
+        if requested_bonus_spent > 0 and (not can_spend or not program.max_spend_percent):
+            raise serializers.ValidationError({
+                'bonus_spent': 'Списание бонусов недоступно для этого заказа. Отключите списание или измените состав корзины.'
+            })
+
         products_total = 0
 
         for item_data in items_data:
@@ -413,9 +425,9 @@ class OrderCreateSerializer(serializers.Serializer):
 
         first_order_discount_applied = False
 
-        year = available_year(customer)
+        year = available_year(customer, program)
         birthday_prices = [
-            discounted_unit_price(row['price'], BIRTHDAY_PERCENT)
+            discounted_unit_price(row['price'], program.birthday_percent)
             if year and row.get('birthday_eligible') else row['price']
             for row in items_data
         ]
@@ -431,16 +443,16 @@ class OrderCreateSerializer(serializers.Serializer):
                     (item_data['price'], item_data['quantity'])
                     for item_data in items_data
                 ),
-                PICKUP_DISCOUNT_PERCENT,
+                program.pickup_discount_percent,
             )
 
         products_after_discount = max(products_total - discount_amount, 0)
 
         bonus_spent = 0
 
-        if APP_BONUSES_ENABLED and requested_bonus_spent > 0:
+        if requested_bonus_spent > 0:
             max_bonus_spend = (
-                products_after_discount * MAX_BONUS_SPEND_PERCENT // 100
+                products_after_discount * program.max_spend_percent // 100
             )
 
             bonus_spent = min(
@@ -462,14 +474,15 @@ class OrderCreateSerializer(serializers.Serializer):
         except ValueError as error:
             raise serializers.ValidationError({'delivery_type': str(error)}) from error
 
-        # Ожидаемое начисление Saby (3%); локально баланс не меняем.
+        # Начисляем на баланс после оплаты по условиям заказа.
         bonus_earned = 0
-        if APP_BONUSES_ENABLED and paid_products_total > 0:
-            bonus_earned = paid_products_total * BONUS_EARN_PERCENT // 100
+        if can_earn and paid_products_total > 0:
+            bonus_earned = paid_products_total * program.earn_percent // 100
 
         total_price = paid_products_total + delivery_price
 
         return {
+            'program': program,
             'birthday_year': year,
             'birthday_prices': birthday_prices,
             'products_total': products_total,
@@ -561,9 +574,6 @@ class OrderCreateSerializer(serializers.Serializer):
         items_data = validated_data.pop('items')
         requested_bonus_spent = validated_data.pop('bonus_spent', 0)
 
-        if not APP_BONUSES_ENABLED:
-            requested_bonus_spent = 0
-
         phone = validated_data['phone']
         customer_name = validated_data.get('customer_name', '').strip()
         delivery_type = validated_data.get('delivery_type')
@@ -605,7 +615,7 @@ class OrderCreateSerializer(serializers.Serializer):
             delivery_type=delivery_type,
         )
 
-        apply_offers(items_data)
+        apply_offers(items_data, customer)
         pricing = self._calculate_order_pricing(
             customer=customer,
             items_data=items_data,
@@ -620,6 +630,10 @@ class OrderCreateSerializer(serializers.Serializer):
             delivery_price=pricing['delivery_price'],
             discount_amount=pricing['discount_amount'],
             birthday_year=pricing['birthday_year'],
+            pickup_percent=pricing['program'].pickup_discount_percent,
+            birthday_percent=pricing['program'].birthday_percent,
+            earn_percent=pricing['program'].earn_percent,
+            first_gift=any(r.get('_rule') and r['_rule'].first_only for r in items_data),
             bonus_spent=pricing['bonus_spent'],
             bonus_earned=pricing['bonus_earned'],
             first_order_discount_applied=pricing['first_order_discount_applied'],
@@ -678,7 +692,7 @@ class OrderCreateSerializer(serializers.Serializer):
             )
             customer_bonus_update_fields.append('bonus_balance')
 
-        # Начисление 3% на локальный баланс — после оплаты (_record_bonus_earn).
+        # Начисление бонусов на локальный баланс — после оплаты (_record_bonus_earn).
         # Здесь только фиксируем ожидаемую сумму в order.bonus_earned.
 
         if customer_bonus_update_fields:
@@ -736,7 +750,7 @@ class OrderSerializer(serializers.ModelSerializer):
             'products_total',
             'delivery_price',
             'discount_amount',
-            'birthday_year',
+            'birthday_year', 'birthday_percent',
             'bonus_spent',
             'bonus_earned',
             'first_order_discount_applied',

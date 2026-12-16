@@ -8,7 +8,7 @@ from .offers import available_products, combo_groups
 from orders.services import OrderReturnError, rollback_order, settle_order_return
 
 from .models import (
-    Combo, ComboSlot, DeliveryInfoSection, DeliveryPriceTier, DeliveryZone, MenuOffer, Order,
+    BonusProgram, GiftRule, Combo, ComboSlot, DeliveryInfoSection, DeliveryPriceTier, DeliveryZone, MenuOffer, Order,
     OrderItem, OrderReturn, OrderReturnItem,
 )
 
@@ -145,13 +145,98 @@ class MenuOfferAdmin(ExistingProductsOnly, admin.ModelAdmin):
 
     fieldsets = (
         ('Подарок', {
-            'description': 'Одна маленькая пицца за 0 ₽ при покупке двух или более больших пицц.',
+            'description': (
+                'Одна маленькая пицца за 0 ₽ при покупке двух или более больших пицц. '
+                'Списание и начисление настраиваются в разделе «Бонусная программа».'
+            ),
             'fields': ('gift_enabled', 'availability', 'gifts'),
         }),
     )
 
     def has_add_permission(self, request):
         return super().has_add_permission(request) and not MenuOffer.objects.exists()
+
+
+@admin.register(BonusProgram)
+class BonusProgramAdmin(admin.ModelAdmin):
+    list_display = ('__str__', 'enabled', 'earn_percent', 'max_spend_percent', 'pickup_discount_percent', 'birthday_percent')
+    fieldsets = (
+        ('Бонусы', {'fields': ('enabled', 'earn_percent', 'max_spend_percent'),
+                    'description': 'Отключение сохраняет баланс. Скидки продолжают действовать. Максимум списания 99%.'}),
+        ('Скидки', {'fields': ('pickup_discount_percent', 'birthday_percent', ('days_before', 'days_after')),
+                    'description': '0% отключает скидку. Скидка на день рождения заменяет скидку на самовывоз.'}),
+        ('Совместимость', {'fields': (('gift_spend', 'gift_earn'), ('combo_spend', 'combo_earn')),
+                           'description': 'Для всего заказа. Если хотя бы одна выбранная акция запрещает операцию, она недоступна.'}),
+    )
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and not BonusProgram.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.pk = 1
+        super().save_model(request, obj, form, change)
+
+
+class GiftRuleForm(forms.ModelForm):
+    weekdays = forms.TypedMultipleChoiceField(
+        label='Дни недели', coerce=int, required=False, widget=forms.CheckboxSelectMultiple,
+        choices=list(enumerate(('Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'), 1)),
+        help_text='Оставьте пустым для всех дней.',
+    )
+
+    class Meta:
+        model = GiftRule
+        fields = '__all__'
+        widgets = {name: forms.Select(choices=[('', 'Как в бонусной программе'), ('True', 'Разрешить'),
+                                               ('False', 'Запретить')]) for name in ('allow_spend', 'allow_earn')}
+
+    def clean(self):
+        data = super().clean()
+        for kind in ('date', 'time'):
+            start, end = data.get('start_' + kind), data.get('end_' + kind)
+            if start and end and (start > end or (kind == 'time' and start == end)):
+                self.add_error('end_' + kind, 'Проверьте начало и конец периода.')
+        choices = data.get('gifts')
+        if choices and data.get('enabled'):
+            size = data.get('gift_size')
+            for product in choices:
+                if product.has_variants:
+                    variants = product.variants.filter(is_active=True, saby_id__gt=0, price__gt=0)
+                    valid = (variants.filter(title=size) if size else variants).exists()
+                else:
+                    valid = not size and product.saby_id and product.price > 0
+                if not valid or not product.is_active or not product.category.is_active or not product.category.show_in_app:
+                    self.add_error('gifts', f'{product.title} — проверьте доступность, размер, цену и код Saby.')
+        return data
+
+
+@admin.register(GiftRule)
+class GiftRuleAdmin(ExistingProductsOnly, admin.ModelAdmin):
+    form = GiftRuleForm
+    filter_horizontal = ('categories', 'products', 'gifts')
+    list_display = ('title', 'enabled', 'min_total', 'limit', 'start_date', 'end_date')
+    list_filter = ('enabled', 'first_only')
+    fieldsets = (
+        ('Карточка в корзине', {'fields': ('title', 'enabled', 'description', 'banner')}),
+        ('Условия', {'fields': ('min_total', 'first_only', 'categories', 'products', 'size', 'quantity'),
+                     'description': 'Все условия действуют одновременно. Считаются товары из указанных категорий или списка. '
+                                    'Комбо входит в сумму. Для условия по количеству или виду товара блюда из комбо не учитываются.'}),
+        ('Подарок', {'fields': ('gifts', 'gift_size', 'limit')}),
+        ('Расписание по Екатеринбургу', {'fields': (('start_date', 'end_date'), 'weekdays', ('start_time', 'end_time')),
+                                         'description': 'Пустые поля не ограничивают период. Время в пределах одного дня.'}),
+        ('Совместимость', {'fields': ('stackable', 'allow_combo', 'allow_spend', 'allow_earn'),
+                           'description': 'Совмещение подарков разрешите у обеих акций. Старая акция на пиццу всегда отдельная.'}),
+    )
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        field = super().formfield_for_manytomany(db_field, request, **kwargs)
+        if db_field.name in ('products', 'gifts'):
+            field.queryset = field.queryset.select_related('category').order_by('category__title', 'title')
+            field.label_from_instance = lambda p: f'{p.category.title} · {p.title} · №{p.pk}'
+        return field
 
 
 class OrderItemInline(admin.TabularInline):
@@ -283,7 +368,7 @@ class OrderAdmin(admin.ModelAdmin):
 
     @admin.display(description='Скидка ко дню рождения')
     def birthday_offer(self, obj):
-        return f'20% · {obj.birthday_year} г. · Проверить паспорт' if obj.birthday_year else '—'
+        return f'{obj.birthday_percent}% · {obj.birthday_year} г. · Проверить паспорт' if obj.birthday_year else '—'
 
     fieldsets = (
         (

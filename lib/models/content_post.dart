@@ -141,11 +141,21 @@ class AppPageContent {
 }
 
 class PromotionPercents {
+  final bool enabled, giftSpend, giftEarn, comboSpend, comboEarn;
+  final int birthdayPercent, daysBefore, daysAfter;
   final int earnPercent;
   final int maxSpendPercent;
   final int pickupDiscountPercent;
 
   const PromotionPercents({
+    this.enabled = true,
+    this.giftSpend = false,
+    this.giftEarn = false,
+    this.comboSpend = true,
+    this.comboEarn = true,
+    this.birthdayPercent = 20,
+    this.daysBefore = 2,
+    this.daysAfter = 2,
     required this.earnPercent,
     required this.maxSpendPercent,
     required this.pickupDiscountPercent,
@@ -157,9 +167,17 @@ class PromotionPercents {
     }
 
     return PromotionPercents(
-      earnPercent: _positive(json['earn_percent'], 3),
-      maxSpendPercent: _positive(json['max_spend_percent'], 25),
-      pickupDiscountPercent: _positive(json['pickup_discount_percent'], 5),
+      enabled: json['enabled'] != false,
+      giftSpend: json['gift_spend'] == true,
+      giftEarn: json['gift_earn'] == true,
+      comboSpend: json['combo_spend'] != false,
+      comboEarn: json['combo_earn'] != false,
+      birthdayPercent: _nonNegative(json['birthday_percent'], 20),
+      daysBefore: _nonNegative(json['days_before'], 2),
+      daysAfter: _nonNegative(json['days_after'], 2),
+      earnPercent: _nonNegative(json['earn_percent'], 3),
+      maxSpendPercent: _nonNegative(json['max_spend_percent'], 25),
+      pickupDiscountPercent: _nonNegative(json['pickup_discount_percent'], 5),
     );
   }
 
@@ -171,8 +189,8 @@ class PromotionPercents {
     );
   }
 
-  static int _positive(dynamic value, int fallback) {
-    int parsed = fallback;
+  static int _nonNegative(dynamic value, int fallback) {
+    var parsed = fallback;
     if (value is int) {
       parsed = value;
     } else if (value is double) {
@@ -180,6 +198,6 @@ class PromotionPercents {
     } else if (value is String) {
       parsed = int.tryParse(value) ?? fallback;
     }
-    return parsed > 0 ? parsed : fallback;
+    return parsed >= 0 ? parsed : fallback;
   }
 }

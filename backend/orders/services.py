@@ -167,10 +167,10 @@ def build_saby_comment(order: Order) -> str:
 
     if order.discount_amount > 0:
         if order.birthday_year:
-            lines.append(f'День рождения −20% (в ценах позиций): −{order.discount_amount} ₽. Проверьте паспорт.')
+            lines.append(f'День рождения −{order.birthday_percent}% (в ценах позиций): −{order.discount_amount} ₽. Проверьте паспорт.')
         elif order.delivery_type == Order.DeliveryType.PICKUP:
             lines.append(
-                f'Скидка самовывоза 5% (в ценах позиций): −{order.discount_amount} ₽'
+                f'Скидка самовывоза {order.pickup_percent}% (в ценах позиций): −{order.discount_amount} ₽'
             )
         else:
             lines.append(f'Скидка: −{order.discount_amount} ₽')
@@ -302,7 +302,7 @@ def _register_saby_payment_atomic(order: Order) -> dict | None:
         )
         order_pk = locked_order.pk
 
-    # Локальный ledger: начисляем 3% в приложении (идемпотентно).
+    # Локальный ledger: начисляем бонусы в приложении (идемпотентно).
     paid_order = Order.objects.get(pk=order_pk)
     _record_bonus_earn(paid_order)
 
@@ -351,7 +351,7 @@ def _record_bonus_earn(order: Order) -> None:
             amount=order.bonus_earned,
             order_id=order.id,
             comment=(
-                f'Начисление {order.bonus_earned} бонусов (3%) '
+                f'Начисление {order.bonus_earned} бонусов ({order.earn_percent}%) '
                 f'по заказу #{order.id}'
             ),
         )
@@ -1046,22 +1046,19 @@ class SabyOrderService:
 
     def _build_nomenclatures(self, order: Order) -> list[dict]:
         """
-        При самовывозе cost уже со скидкой 5% — тот же алгоритм, что в
+        При самовывозе cost уже с зафиксированной скидкой — тот же алгоритм, что в
         приложении и OrderCreateSerializer (построчное округление вниз).
 
         Акция Saby «Скидка на самовывоз» на API-заказы обычно не срабатывает —
         урезание cost нужно, чтобы bankSum = итог продажи и чек АТОЛ закрывался.
         """
-        from orders.promotions import (
-            PICKUP_DISCOUNT_PERCENT,
-            discounted_unit_price,
-        )
+        from orders.promotions import discounted_unit_price
 
         nomenclatures = []
         apply_pickup_discount = (
             order.delivery_type == Order.DeliveryType.PICKUP
             and order.discount_amount > 0
-            and PICKUP_DISCOUNT_PERCENT > 0
+            and order.pickup_percent > 0
         )
 
         for item in order.items.order_by('pk'):
@@ -1079,7 +1076,7 @@ class SabyOrderService:
             elif apply_pickup_discount:
                 unit_cost = discounted_unit_price(
                     item.price,
-                    PICKUP_DISCOUNT_PERCENT,
+                    order.pickup_percent,
                 )
 
             entry = {

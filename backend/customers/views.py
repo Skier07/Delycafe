@@ -273,12 +273,8 @@ class CustomerProfileAPIView(AuthenticatedCustomerAPIView):
 
 class CustomerBonusesAPIView(AuthenticatedCustomerAPIView):
     def get(self, request):
-        from orders.promotions import (
-            APP_FIRST_ORDER_DISCOUNT_ENABLED,
-            BONUS_EARN_PERCENT,
-            MAX_BONUS_SPEND_PERCENT,
-            PICKUP_DISCOUNT_PERCENT,
-        )
+        from orders.promotions import APP_FIRST_ORDER_DISCOUNT_ENABLED
+        from orders.models import BonusProgram
 
         customer = get_request_customer(request)
 
@@ -299,9 +295,7 @@ class CustomerBonusesAPIView(AuthenticatedCustomerAPIView):
                 'customer_id': customer.id,
                 'phone': customer.phone,
                 'bonus_balance': customer.bonus_balance,
-                'earn_percent': BONUS_EARN_PERCENT,
-                'max_spend_percent': MAX_BONUS_SPEND_PERCENT,
-                'pickup_discount_percent': PICKUP_DISCOUNT_PERCENT,
+                **BonusProgram.current().public(),
                 'first_order_discount_available': (
                     APP_FIRST_ORDER_DISCOUNT_ENABLED
                     and customer.first_order_discount_available

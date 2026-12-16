@@ -3,19 +3,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import transaction
 from customers.authentication import get_request_customer
-from .birthday import BIRTHDAY_PERCENT, available_year
-
-from orders.promotions import (
-    BONUS_EARN_PERCENT,
-    MAX_BONUS_SPEND_PERCENT,
-    PICKUP_DISCOUNT_PERCENT,
-)
+from .birthday import available_year
 
 from .delivery_serializers import (
     DeliveryInfoSectionSerializer,
     DeliveryZoneSerializer,
 )
-from .models import DeliveryInfoSection, DeliveryZone
+from .models import BonusProgram, DeliveryInfoSection, DeliveryZone
 from .delivery_pricing import native_delivery_pricing
 
 
@@ -37,9 +31,10 @@ class DeliveryConfigAPIView(APIView):
 
         context = {'zones': {zone.code: zone for zone in zones}}
         customer = get_request_customer(request)
+        program = BonusProgram.current()
         response = Response(
             {
-                'birthday_discount_percent': BIRTHDAY_PERCENT if available_year(customer) else 0,
+                'birthday_discount_percent': program.birthday_percent if available_year(customer, program) else 0,
                 'zones': DeliveryZoneSerializer(zones, many=True, context=context).data,
                 'info_sections': DeliveryInfoSectionSerializer(
                     sections,
@@ -47,11 +42,7 @@ class DeliveryConfigAPIView(APIView):
                     context=context,
                 ).data,
                 'price_basis': 'after_discounts' if native_delivery_pricing() else 'products_total',
-                'promotions': {
-                    'earn_percent': BONUS_EARN_PERCENT,
-                    'max_spend_percent': MAX_BONUS_SPEND_PERCENT,
-                    'pickup_discount_percent': PICKUP_DISCOUNT_PERCENT,
-                },
+                'promotions': program.public(),
             }
         )
         response['Cache-Control'] = 'no-store'

@@ -89,11 +89,11 @@ class _BonusesScreenState extends State<BonusesScreen> {
         elevation: 0,
         toolbarHeight: 76,
         titleSpacing: 16,
-        title: Row(
+        title: const Row(
           children: [
-            const GlassBackButton(),
-            const SizedBox(width: 12),
-            const Text(
+            GlassBackButton(),
+            SizedBox(width: 12),
+            Text(
               'Бонусы',
               style: TextStyle(
                 color: Colors.white,
@@ -286,8 +286,9 @@ class _RulesCardState extends State<_RulesCard> {
     final summary = widget.summary;
     return [
       ContentLine(
-        text:
-            'После заказа начисляется ${summary.earnPercent}% бонусами от суммы заказа.',
+        text: summary.earnPercent == 0
+            ? 'Начисление бонусов отключено.'
+            : 'После оплаты начисляется ${summary.earnPercent}% от стоимости товаров за вычетом скидок и списанных бонусов.',
         marker: 'bullet',
       ),
       const ContentLine(
@@ -295,15 +296,17 @@ class _RulesCardState extends State<_RulesCard> {
         marker: 'bullet',
       ),
       ContentLine(
-        text:
-            'Бонусами можно оплатить до ${summary.maxSpendPercent}% суммы заказа. Если бонусов меньше — спишутся все имеющиеся.',
+        text: summary.maxSpendPercent == 0
+            ? 'Списание бонусов отключено.'
+            : 'Бонусами можно оплатить до ${summary.maxSpendPercent}% стоимости товаров после скидок. Условия акций смотрите в корзине.',
         marker: 'bullet',
       ),
-      ContentLine(
-        text:
-            'При самовывозе действует скидка ${summary.pickupDiscountPercent}% на сумму заказа только в мобильном приложении.',
-        marker: 'bullet',
-      ),
+      if (summary.pickupDiscountPercent > 0)
+        ContentLine(
+          text:
+              'При самовывозе действует скидка ${summary.pickupDiscountPercent}% на сумму заказа только в мобильном приложении.',
+          marker: 'bullet',
+        ),
     ];
   }
 
@@ -319,10 +322,9 @@ class _RulesCardState extends State<_RulesCard> {
             future: _pageFuture,
             builder: (context, snapshot) {
               final page = snapshot.data;
-              final lines =
-                  (page != null && page.bodyLines.isNotEmpty)
-                      ? page.bodyLines
-                      : _fallbackLines;
+              final lines = (page != null && page.bodyLines.isNotEmpty)
+                  ? page.bodyLines
+                  : _fallbackLines;
 
               return ContentBlocksRenderer(lines: lines);
             },

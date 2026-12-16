@@ -56,6 +56,7 @@ class OrderHistorySerializer(serializers.ModelSerializer):
             'delivery_price',
             'discount_amount',
             'birthday_year',
+            'birthday_percent',
             'bonus_spent',
             'bonus_earned',
             'total_price',

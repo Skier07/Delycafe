@@ -9,7 +9,7 @@ MENU_GROUPS = (
     )),
     ('catalog', 'CATALOG', (
         ('catalog', 'Category'), ('catalog', 'Product'), ('catalog', 'NewSabyProduct'),
-        ('orders', 'MenuOffer'), ('orders', 'Combo'),
+        ('orders', 'BonusProgram'), ('orders', 'GiftRule'), ('orders', 'MenuOffer'), ('orders', 'Combo'),
     )),
     ('content', 'CUSTOMERS', (
         ('catalog', 'ContentPost'), ('catalog', 'CatalogSnippet'),

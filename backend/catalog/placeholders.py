@@ -1,6 +1,6 @@
 """Подстановка процентов промо в тексты CMS.
 
-В админке пишите плейсхолдеры — цифры подставятся из orders.promotions
+В админке пишите плейсхолдеры — цифры подставятся из настроек бонусной программы
 при отдаче API / на клиенте:
 
   {{earn_percent}}              — % начисления бонусов
@@ -13,21 +13,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from orders.promotions import (
-    BONUS_EARN_PERCENT,
-    MAX_BONUS_SPEND_PERCENT,
-    PICKUP_DISCOUNT_PERCENT,
-)
+from orders.models import BonusProgram
 
 PLACEHOLDER_PATTERN = re.compile(r'\{\{\s*([a-z0-9_]+)\s*\}\}')
 
 
 def promotion_placeholder_values() -> dict[str, str]:
-    return {
-        'earn_percent': str(BONUS_EARN_PERCENT),
-        'max_spend_percent': str(MAX_BONUS_SPEND_PERCENT),
-        'pickup_discount_percent': str(PICKUP_DISCOUNT_PERCENT),
-    }
+    return {key: str(value) for key, value in BonusProgram.current().public().items()
+            if type(value) is int}
 
 
 def substitute_placeholders(

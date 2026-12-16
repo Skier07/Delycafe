@@ -1,3 +1,4 @@
+import 'package:delycafe/models/content_post.dart';
 import 'package:delycafe/constants/bonus_rules.dart';
 import 'package:delycafe/models/user.dart';
 
@@ -26,20 +27,14 @@ class BonusSummary {
 
   factory BonusSummary.fromJson(Map<String, dynamic> json) {
     final transactionsJson = json['transactions'];
-    final earnPercent = _toInt(json['earn_percent']);
-    final maxSpendPercent = _toInt(json['max_spend_percent']);
-    final pickupDiscountPercent = _toInt(json['pickup_discount_percent']);
-
+    final program = PromotionPercents.fromJson(json);
     return BonusSummary(
       customerId: _toInt(json['customer_id']),
       phone: json['phone']?.toString() ?? '',
       bonusBalance: _toInt(json['bonus_balance']),
-      earnPercent: earnPercent > 0 ? earnPercent : BonusRules.earnPercent,
-      maxSpendPercent:
-          maxSpendPercent > 0 ? maxSpendPercent : BonusRules.maxSpendPercent,
-      pickupDiscountPercent: pickupDiscountPercent > 0
-          ? pickupDiscountPercent
-          : BonusRules.pickupDiscountPercent,
+      earnPercent: program.earnPercent,
+      maxSpendPercent: program.maxSpendPercent,
+      pickupDiscountPercent: program.pickupDiscountPercent,
       firstOrderDiscountAvailable:
           json['first_order_discount_available'] == true,
       firstOrderDiscountUsed: json['first_order_discount_used'] == true,

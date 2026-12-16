@@ -91,3 +91,14 @@ class BirthdayTests(TestCase):
         self.assertEqual(client.get(path).data['birthday_discount_percent'], 20)
         self.checkout()
         self.assertEqual(client.get(path).data['birthday_discount_percent'], 0)
+
+    def test_custom_birthday_settings(self):
+        from .models import BonusProgram
+        from .history_serializers import OrderHistorySerializer
+        BonusProgram.objects.update(birthday_percent=15, days_before=0, days_after=1)
+        self.assertIsNone(birthday_year('01-02', date(2026, 1, 1), 0, 1))
+        order = self.checkout()
+        self.assertEqual(order.discount_amount, 250)
+        BonusProgram.objects.update(birthday_percent=0)
+        self.assertEqual(OrderHistorySerializer(order).data['birthday_percent'], 15)
+        self.assertEqual(self.checkout().birthday_year, None)

@@ -10,7 +10,7 @@ class MenuOffer(models.Model):
 
     class Meta:
         verbose_name = 'подарок'
-        verbose_name_plural = 'Подарки'
+        verbose_name_plural = 'Подарок за две большие пиццы'
 
     def __str__(self):
         return 'Маленькая пицца за две большие'
@@ -46,7 +46,87 @@ class ComboSlot(models.Model):
         return self.label
 
 
+class BonusProgram(models.Model):
+    enabled = models.BooleanField('Бонусная программа включена', default=True)
+    earn_percent = models.PositiveSmallIntegerField('Начисление, %', default=3, validators=[MaxValueValidator(100)])
+    max_spend_percent = models.PositiveSmallIntegerField('Максимум списания, %', default=25, validators=[MaxValueValidator(99)])
+    pickup_discount_percent = models.PositiveSmallIntegerField('Самовывоз, %', default=5, validators=[MaxValueValidator(90)])
+    birthday_percent = models.PositiveSmallIntegerField('День рождения, %', default=20, validators=[MaxValueValidator(90)])
+    days_before = models.PositiveSmallIntegerField('Дней до дня рождения', default=2, validators=[MaxValueValidator(90)])
+    days_after = models.PositiveSmallIntegerField('Дней после дня рождения', default=2, validators=[MaxValueValidator(90)])
+    gift_spend = models.BooleanField('Списание с подарком', default=False)
+    gift_earn = models.BooleanField('Начисление с подарком', default=False)
+    combo_spend = models.BooleanField('Списание с комбо', default=True)
+    combo_earn = models.BooleanField('Начисление с комбо', default=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = 'Бонусная программа'
+
+    def __str__(self):
+        return 'Условия бонусов и скидок'
+
+    @classmethod
+    def current(cls):
+        return cls.objects.filter(pk=1).first() or cls(pk=1)
+
+    def public(self):
+        return dict(enabled=self.enabled, earn_percent=self.earn_percent if self.enabled else 0,
+                    max_spend_percent=self.max_spend_percent if self.enabled else 0,
+                    pickup_discount_percent=self.pickup_discount_percent,
+                    birthday_percent=self.birthday_percent, days_before=self.days_before,
+                    days_after=self.days_after, gift_spend=self.gift_spend, gift_earn=self.gift_earn,
+                    combo_spend=self.combo_spend, combo_earn=self.combo_earn)
+
+
+class GiftRule(models.Model):
+    title = models.CharField('Название акции', max_length=70)
+    description = models.TextField('Описание условий для клиента', blank=True)
+    banner = models.ImageField('Баннер', upload_to='offers/', blank=True)
+    enabled = models.BooleanField('Показывать в приложении', default=False)
+    min_total = models.PositiveIntegerField('Сумма от, ₽', default=0,
+        help_text='Стоимость товаров с учётом цены комбо, до скидок на заказ, списания и доставки.')
+    first_only = models.BooleanField('Только первый заказ', default=False)
+    categories = models.ManyToManyField('catalog.Category', blank=True, related_name='+', verbose_name='Категории для условия')
+    products = models.ManyToManyField('catalog.Product', blank=True, related_name='+', verbose_name='Товары для условия')
+    size = models.CharField('Размер для условия', max_length=80, blank=True,
+        help_text='Точное название варианта, например Большая. Пусто — любой.')
+    quantity = models.PositiveSmallIntegerField('Нужно купить, шт.', default=1, validators=[MinValueValidator(1)])
+    gifts = models.ManyToManyField('catalog.Product', related_name='+', verbose_name='Подарки на выбор')
+    gift_size = models.CharField('Размер подарка', max_length=80, blank=True,
+        help_text='Пусто — доступны все варианты. Для пиццы укажите, например, Маленькая.')
+    limit = models.PositiveSmallIntegerField('Подарков на заказ', default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(20)], help_text='Можно выбрать разные товары.')
+    start_date = models.DateField('С даты', blank=True, null=True)
+    end_date = models.DateField('По дату включительно', blank=True, null=True)
+    weekdays = models.JSONField('Дни недели', default=list, blank=True)
+    start_time = models.TimeField('С времени', blank=True, null=True)
+    end_time = models.TimeField('До времени', blank=True, null=True)
+    stackable = models.BooleanField('Совместима с другими подарками', default=False)
+    allow_combo = models.BooleanField('Совместима с комбо', default=True)
+    allow_spend = models.BooleanField('Списание бонусов', null=True, blank=True)
+    allow_earn = models.BooleanField('Начисление бонусов', null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'акция с подарком'
+        verbose_name_plural = 'Конструктор подарков'
+
+    def __str__(self):
+        return self.title
+
+    def active_at(self, now):
+        day, time = now.date(), now.time()
+        return (self.enabled and (not self.start_date or day >= self.start_date)
+                and (not self.end_date or day <= self.end_date)
+                and (not self.weekdays or day.isoweekday() in self.weekdays)
+                and (not self.start_time or time >= self.start_time)
+                and (not self.end_time or time < self.end_time))
+
+
 class Order(models.Model):
+    pickup_percent = models.PositiveSmallIntegerField(default=5, editable=False)
+    birthday_percent = models.PositiveSmallIntegerField(default=20, editable=False)
+    earn_percent = models.PositiveSmallIntegerField(default=3, editable=False)
+    first_gift = models.BooleanField(default=False, editable=False)
     birthday_year = models.PositiveSmallIntegerField(null=True, editable=False)
 
     @property
