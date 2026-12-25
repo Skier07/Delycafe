@@ -1,12 +1,15 @@
 import logging
+from datetime import date
 
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
+from customers.models import BonusTransaction, Customer
 from orders.delivery_pricing import get_delivery_zone_title
 from orders.models import Order
+from push.models import Birthday
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,42 @@ def _format_payment_line(order: Order) -> str:
     return payment
 
 
+def _discount_lines(order: Order) -> list[str]:
+    if not order.birthday_year:
+        return [f'Скидка: −{order.discount_amount} ₽']
+
+    month_day = Birthday.objects.filter(
+        customer_id=order.customer_id,
+    ).values_list('month_day', flat=True).first()
+    try:
+        # Use a leap year to preserve 29 February. The profile stores no birth year.
+        birthday = date.fromisoformat(f'2000-{month_day}').strftime('%d.%m')
+    except ValueError:
+        birthday = 'не указана'
+    return [
+        f'День рождения −{order.birthday_percent}%: −{order.discount_amount} ₽',
+        f'Дата рождения клиента: {birthday}. Проверьте паспорт.',
+    ]
+
+
+def _bonus_lines(order: Order) -> list[str]:
+    if not order.customer_id:
+        return ['Начислено бонусов: 0', 'Баланс бонусов: нет аккаунта']
+
+    credited = BonusTransaction.objects.filter(
+        customer_id=order.customer_id,
+        order_id=order.pk,
+        transaction_type=BonusTransaction.TransactionType.EARN,
+    ).values_list('amount', flat=True).first()
+    balance = Customer.objects.values_list('bonus_balance', flat=True).get(pk=order.customer_id)
+    if credited is None and order.bonus_earned > 0:
+        return [
+            f'Ожидается начисление бонусов: {order.bonus_earned}',
+            f'Текущий баланс бонусов: {balance}',
+        ]
+    return [f'Начислено бонусов: {credited or 0}', f'Всего бонусов у клиента: {balance}']
+
+
 def build_admin_order_email(order: Order) -> tuple[str, str]:
     items = list(order.items.all())
     items_lines = []
@@ -145,10 +184,11 @@ def build_admin_order_email(order: Order) -> tuple[str, str]:
         *items_lines,
         '',
         f'Стоимость доставки: {order.delivery_price} ₽',
-        (f'День рождения −{order.birthday_percent}%: −{order.discount_amount} ₽. Проверьте паспорт.'
-         if order.birthday_year else f'Скидка: −{order.discount_amount} ₽'),
+        *_discount_lines(order),
         f'Списано бонусов: {order.bonus_spent} (−{order.bonus_spent} ₽)',
         f'Итого оплачено: {amount} ₽',
+        '',
+        *_bonus_lines(order),
     ]
 
     if comment:

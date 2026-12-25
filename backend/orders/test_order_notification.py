@@ -1,8 +1,11 @@
 from unittest.mock import patch
 
+from django.core import mail
 from django.test import TestCase, override_settings
 
 from catalog.models import Category, Product
+from customers.models import Customer
+from push.models import Birthday
 from orders.models import Order, OrderItem
 from orders.services import confirm_order_paid
 from orders.order_notification_service import (
@@ -53,6 +56,70 @@ class AdminOrderEmailTests(TestCase):
         self.assertEqual(self.order.saby_order_number, '')
         self.assertEqual(self.order.saby_sale_id, '')
         self.assertTrue(_should_send_admin_email(self.order))
+
+    def test_birthday_email_uses_profile_day_and_month(self):
+        self.order.customer = Customer.objects.create(phone=self.order.phone)
+        Birthday.objects.create(customer=self.order.customer, month_day='02-29')
+        self.order.birthday_year = 2027
+        self.order.discount_amount = 8
+        self.order.save()
+        self.assertTrue(try_send_admin_order_email(self.order.id))
+        self.assertIn(
+            'День рождения −20%: −8 ₽\nДата рождения клиента: 29.02. Проверьте паспорт.',
+            mail.outbox[0].body,
+        )
+
+    def test_missing_birthday_does_not_block_email(self):
+        self.order.birthday_year = 2026
+        self.order.save()
+        self.assertTrue(try_send_admin_order_email(self.order.id))
+        self.assertIn('Дата рождения клиента: не указана', mail.outbox[0].body)
+
+    def test_regular_order_omits_profile_birthday(self):
+        self.order.customer = Customer.objects.create(phone=self.order.phone)
+        Birthday.objects.create(customer=self.order.customer, month_day='12-24')
+        self.order.save()
+        self.assertTrue(try_send_admin_order_email(self.order.id))
+        self.assertNotIn('Дата рождения клиента', mail.outbox[0].body)
+
+    def test_email_shows_actual_credit_and_balance_once(self):
+        customer = Customer.objects.create(phone=self.order.phone, bonus_balance=90)
+        self.order.customer = customer
+        self.order.bonus_spent = 10
+        self.order.bonus_earned = 1
+        self.order.payment_status = Order.PaymentStatus.UNPAID
+        self.order.save()
+        with patch('orders.services._dispatch_order_to_saby_core'):
+            confirm_order_paid(self.order)
+            confirm_order_paid(self.order)
+        self.assertEqual(len(mail.outbox), 1)
+        body = mail.outbox[0].body
+        self.assertIn('Списано бонусов: 10', body)
+        self.assertIn('Начислено бонусов: 1', body)
+        self.assertIn('Всего бонусов у клиента: 91', body)
+        customer.refresh_from_db()
+        self.assertEqual(customer.bonus_balance, 91)
+
+    def test_no_credit_keeps_existing_balance(self):
+        self.order.customer = Customer.objects.create(phone=self.order.phone, bonus_balance=80)
+        self.order.save()
+        self.assertTrue(try_send_admin_order_email(self.order.pk))
+        self.assertIn('Начислено бонусов: 0', mail.outbox[0].body)
+        self.assertIn('Всего бонусов у клиента: 80', mail.outbox[0].body)
+
+    def test_delayed_credit_does_not_block_email_or_dispatch(self):
+        self.order.customer = Customer.objects.create(phone=self.order.phone, bonus_balance=80)
+        self.order.bonus_earned = 1
+        self.order.save()
+        with (
+            patch('orders.services._record_bonus_earn', side_effect=[RuntimeError(), None]) as earn,
+            patch('orders.services._dispatch_order_to_saby_core') as dispatch,
+        ):
+            confirm_order_paid(self.order)
+        dispatch.assert_called_once()
+        self.assertEqual(earn.call_count, 2)
+        self.assertIn('Ожидается начисление бонусов: 1', mail.outbox[0].body)
+        self.assertIn('Текущий баланс бонусов: 80', mail.outbox[0].body)
 
     def test_should_not_resend_after_sent(self):
         self.order.admin_email_sent_at = self.order.created_at

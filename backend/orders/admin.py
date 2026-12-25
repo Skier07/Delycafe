@@ -165,8 +165,18 @@ class BonusProgramAdmin(admin.ModelAdmin):
                     'description': 'Отключение сохраняет баланс. Скидки продолжают действовать. Максимум списания 99%.'}),
         ('Скидки', {'fields': ('pickup_discount_percent', 'birthday_percent', ('days_before', 'days_after')),
                     'description': '0% отключает скидку. Скидка на день рождения заменяет скидку на самовывоз.'}),
-        ('Совместимость', {'fields': (('gift_spend', 'gift_earn'), ('combo_spend', 'combo_earn')),
-                           'description': 'Для всего заказа. Если хотя бы одна выбранная акция запрещает операцию, она недоступна.'}),
+        ('Совместимость', {
+            'fields': (
+                ('gift_spend', 'gift_earn'),
+                ('combo_spend', 'combo_earn'),
+                ('birthday_spend', 'birthday_earn'),
+            ),
+            'description': (
+                'Если одна из акций запрещает операцию, запрет действует на весь заказ. '
+                'Настройки дня рождения действуют при применении скидки именинника, '
+                'включая дни до и после даты рождения.'
+            ),
+        }),
     )
 
     def has_add_permission(self, request):

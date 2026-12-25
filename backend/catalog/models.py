@@ -1,3 +1,4 @@
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -98,6 +99,30 @@ class Product(models.Model):
         blank=True,
         null=True,
     )
+
+    motion_enabled = models.BooleanField('Анимация при удержании', default=False)
+    motion_base = models.ImageField('Основа без кусочка', upload_to='products/motion/', blank=True)
+    motion_piece = models.ImageField('Отдельный кусочек', upload_to='products/motion/', blank=True)
+    motion_variants = models.JSONField(default=dict, blank=True, editable=False)
+    motion_x = models.PositiveSmallIntegerField(
+        'Слева, %', default=54, validators=[MaxValueValidator(100)],
+    )
+    motion_y = models.PositiveSmallIntegerField(
+        'Сверху, %', default=46, validators=[MaxValueValidator(100)],
+    )
+    motion_size = models.PositiveSmallIntegerField(
+        'Ширина кусочка, %', default=46,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+    )
+    motion_dx = models.SmallIntegerField(
+        'Сдвиг вправо, %', default=6,
+        validators=[MinValueValidator(-30), MaxValueValidator(30)],
+    )
+    motion_dy = models.SmallIntegerField(
+        'Сдвиг вниз, %', default=4,
+        validators=[MinValueValidator(-30), MaxValueValidator(30)],
+    )
+    motion_haptic = models.BooleanField('Лёгкая вибрация', default=True)
 
     price = models.PositiveIntegerField(default=0)
     image_variants = models.JSONField(default=list, blank=True, editable=False)

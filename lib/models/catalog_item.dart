@@ -1,5 +1,6 @@
 import 'package:delycafe/models/product_info_block.dart';
 import 'package:delycafe/models/catalog_image_variant.dart';
+import 'package:delycafe/models/product_motion.dart';
 
 class ProductVariant {
   final String id;
@@ -50,6 +51,7 @@ class CatalogItem {
   final String image;
   final List<String> images;
   final Map<String, List<CatalogImageVariant>> imageVariants;
+  final ProductMotion? motion;
   final String description;
   final String? shortDescription;
   final bool isHit;
@@ -78,6 +80,7 @@ class CatalogItem {
     required this.image,
     this.images = const [],
     this.imageVariants = const {},
+    this.motion,
     required this.description,
     this.shortDescription,
     this.isHit = false,
@@ -119,6 +122,7 @@ class CatalogItem {
       'price': price,
       'image': image,
       'images': images,
+      if (motion != null) 'motion': motion!.toJson(),
       'image_variants': imageVariants.map(
         (url, variants) =>
             MapEntry(url, variants.map((v) => v.toJson()).toList()),
@@ -198,6 +202,7 @@ class CatalogItem {
       image: json['image']?.toString() ?? '',
       images: images,
       imageVariants: CatalogImageVariant.parseMap(json['image_variants']),
+      motion: ProductMotion.parse(json['motion']),
       description: json['description']?.toString() ?? '',
       shortDescription: json['short_description']?.toString(),
       isHit: json['is_hit'] == true,

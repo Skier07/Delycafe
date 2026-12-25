@@ -1,6 +1,8 @@
 from django.test import TestCase
+from io import StringIO
 
 from catalog.management.commands.sync_saby_prices import Command
+from catalog.management.commands.sync_saby_products import Command as ProductSync
 from catalog.models import Category, Product, ProductVariant
 
 
@@ -116,6 +118,53 @@ class SyncSabyPricesTests(TestCase):
         self.assertEqual(pizza.price, 450)
         self.assertEqual(pizza.variants.get(saby_id=10).price, 450)
         self.assertEqual(pizza.variants.get(saby_id=11).price, 620)
+
+    def make_pizza(self):
+        pizza = Product.objects.create(
+            category=Category.objects.create(title='Пицца', slug='pizza'),
+            title='Маргарита', price=460, has_variants=True,
+        )
+        for code, size, price in (
+            (236, 'Маленькая', 460), (237, 'Средняя', 770), (235, 'Большая', 950),
+        ):
+            ProductVariant.objects.create(
+                product=pizza, saby_id=code, title=size, price=price,
+            )
+        return pizza
+
+    def test_pizza_shows_medium_after_any_size_changes(self):
+        pizza = self.make_pizza()
+        self.command.apply_prices({237: 790})
+        pizza.refresh_from_db()
+        self.assertEqual(pizza.price, 790)
+        self.command.apply_prices({236: 490, 235: 990})
+        pizza.refresh_from_db()
+        self.assertEqual(pizza.price, 790)
+        self.assertEqual(pizza.variants.get(saby_id=236).price, 490)
+
+    def test_repair_pizza_even_if_prices_unchanged(self):
+        pizza = self.make_pizza()
+        stats = self.command.apply_prices({237: 770})
+        pizza.refresh_from_db()
+        self.assertEqual(pizza.price, 770)
+        self.assertEqual(stats['variants'], 0)
+        self.assertEqual(stats['variant_products'], 1)
+        self.assertEqual(self.command.apply_prices({237: 770})['variant_products'], 0)
+
+    def test_inactive_medium_uses_available_size(self):
+        pizza = self.make_pizza()
+        pizza.variants.filter(saby_id=237).update(is_active=False)
+        self.command.apply_prices({236: 480})
+        pizza.refresh_from_db()
+        self.assertEqual(pizza.price, 480)
+
+    def test_full_catalog_sync_shows_medium(self):
+        pizza = self.make_pizza()
+        ProductSync(stdout=StringIO()).sync_products({'nomenclatures': [
+            {'id': 237, 'name': 'Маргарита средняя', 'cost': 790},
+        ]})
+        pizza.refresh_from_db()
+        self.assertEqual(pizza.price, 790)
 
     def test_collect_prices_skips_parents_and_empty_cost(self):
         prices = self.command._collect_prices(

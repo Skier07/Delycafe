@@ -2,6 +2,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from catalog.models import Category, Product, ProductVariant
+from catalog.services.storefront_prices import refresh_storefront_prices
 from catalog.services.saby_catalog_service import (
     SabyCatalogService,
 )
@@ -178,6 +179,8 @@ class Command(BaseCommand):
                     variant.price = cost
                     variant.save(update_fields=['price'])
                     variant_price_count += 1
+
+        refresh_storefront_prices()
 
         disabled_count = (
             Product.objects

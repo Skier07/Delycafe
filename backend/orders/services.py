@@ -13,6 +13,7 @@ from catalog.services.saby_catalog_service import SabyCatalogService
 from customers.models import BonusTransaction
 from orders.delivery_schedule import min_delivery_datetime
 from orders.models import Order
+from orders.saby_delivery_address import verified_address
 
 logger = logging.getLogger(__name__)
 
@@ -756,6 +757,15 @@ def confirm_order_paid(order: Order) -> Order:
             update_fields.append('updated_at')
             locked_order.save(update_fields=update_fields)
 
+        retry_bonus = False
+        if locked_order.status != Order.Status.CANCELED and not locked_order.bonus_compensated:
+            try:
+                _record_bonus_earn(locked_order)
+            except Exception:
+                # The bonus savepoint rolls back independently of payment confirmation.
+                retry_bonus = True
+                logger.exception('Bonus credit pending for order #%s', order_id)
+
     if locked_order.status == Order.Status.CANCELED or locked_order.bonus_compensated:
         locked_order.saby_payment_error = (
             'Получена поздняя оплата отменённого заказа. Требуется ручная сверка оплаты '
@@ -787,7 +797,8 @@ def confirm_order_paid(order: Order) -> Order:
             _try_register_saby_payment(locked_order)
 
     order = Order.objects.get(pk=order_id)
-    _record_bonus_earn(order)
+    if retry_bonus:
+        _record_bonus_earn(order)
 
     if order_already_in_saby(order):
         try:
@@ -881,6 +892,22 @@ class SabyOrderService:
         payload = self._build_payload(order, nomenclatures)
         token = SabyCatalogService().get_token()
 
+        delivery = payload['delivery']
+        if 'district' in delivery:
+            # Native only. Shipping is never added to nomenclatures, even on lookup failure.
+            goods = (order.payment_amount or order.total_price) - order.delivery_price
+            normalized, reason = verified_address(
+                json.loads(delivery['addressJSON']), delivery['district'],
+                goods, order.delivery_price, token,
+            )
+            if normalized:
+                delivery['addressJSON'] = normalized
+            logger.log(
+                logging.INFO if normalized else logging.WARNING,
+                'Saby delivery for order #%s: address=%s district=%s goods=%s fee=%s',
+                order.pk, reason, delivery['district'], goods, order.delivery_price,
+            )
+
         logger.info('Saby order create for order #%s', order.id)
 
         response = requests.post(
@@ -922,6 +949,11 @@ class SabyOrderService:
 
         if result_code in (0, '0', None):
             save_saby_order_response(order, saby_response)
+            logger.info(
+                'Saby create totals for order #%s: totalPrice=%s totalSum=%s paid=%s',
+                order.pk, saby_response.get('totalPrice'), saby_response.get('totalSum'),
+                order.payment_amount or order.total_price,
+            )
 
         order.refresh_from_db()
 
@@ -1171,6 +1203,13 @@ class SabyOrderService:
     def _assert_sale_total(self, order, response):
         actual = self._money(response.get('totalPrice'), 'totalPrice')
         expected = Decimal(order.payment_amount or order.total_price)
+        delivery = response.get('delivery')
+        logger.log(
+            logging.INFO if actual == expected else logging.WARNING,
+            'Saby totals for order #%s: totalPrice=%s paid=%s delta=%s fee=%s district=%s',
+            order.pk, actual, expected, actual - expected, order.delivery_price,
+            delivery.get('district') if isinstance(delivery, dict) else None,
+        )
         if actual != expected:
             raise SabyOrderError(
                 f'Сумма Saby {actual} ₽, оплачено {expected} ₽. '

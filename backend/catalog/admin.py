@@ -22,6 +22,7 @@ from .models import (
     ProductVariant,
 )
 from .page_widgets import PageContentField
+from .product_motion import refresh_motion_variants, validate_motion_layer
 from .widgets import InfoContentField, MultipleFileField, MultipleFileInput
 from .snippets import attach_default_snippets
 
@@ -64,6 +65,54 @@ class ProductAdminForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.is_bound and not self.data.get(self.add_prefix('motion_enabled')):
+            # Keep ordinary products editable even from a form opened before rollout.
+            self.data = self.data.copy()
+            for name in ('motion_x', 'motion_y', 'motion_size', 'motion_dx', 'motion_dy'):
+                key = self.add_prefix(name)
+                if not self.data.get(key):
+                    self.data[key] = getattr(self.instance, name)
+
+    def clean(self):
+        data = super().clean()
+        for field in ('motion_base', 'motion_piece'):
+            if field in self.errors:
+                continue
+            if data.get('motion_enabled') and not data.get(field):
+                self.add_error(field, 'Для анимации нужны оба слоя.')
+            elif self.files.get(self.add_prefix(field)):
+                try:
+                    validate_motion_layer(data[field])
+                except forms.ValidationError as exc:
+                    self.add_error(field, exc)
+        if data.get('motion_enabled') and data.get('motion_dx') == data.get('motion_dy') == 0:
+            self.add_error('motion_dx', 'Задайте сдвиг хотя бы по одной оси.')
+        return data
+
+
+MOTION_FIELDSET = (
+    'Анимация при удержании',
+    {
+        'classes': ('collapse',),
+        'fields': (
+            ('motion_enabled', 'motion_haptic'),
+            'motion_base', 'motion_piece',
+            ('motion_x', 'motion_y', 'motion_size'),
+            ('motion_dx', 'motion_dy'),
+            'motion_preview',
+        ),
+        'description': (
+            'Загрузите два квадратных PNG или WebP на прозрачном фоне. '
+            'Обычная обложка останется в каталоге. В карточке анимация заменяет первое фото. '
+            'Положение верхнего левого угла кусочка, ширина и сдвиг заданы в процентах '
+            'от ширины основы. Для движения влево или вверх введите отрицательное число. '
+            'Если слои уже совмещены, укажите 0, 0 и ширину 100%.'
+        ),
+    },
+)
 
 
 class ProductVariantInline(admin.TabularInline):
@@ -212,7 +261,21 @@ class ProductAdminBase(admin.ModelAdmin):
                 'catalog/admin/info_content_editor.css',
             ),
         }
-        js = ('catalog/admin/info_content_editor.js',)
+        js = ('catalog/admin/info_content_editor.js', 'catalog/admin/product_motion.js')
+
+    @admin.display(description='Предпросмотр')
+    def motion_preview(self, product):
+        return format_html(
+            '<div id="product-motion" data-base="{}" data-piece="{}" '
+            'style="width:min(360px,70vw);max-width:100%;text-align:center">'
+            '<div hidden style="width:100%;aspect-ratio:1;position:relative">'
+            '<img alt="Основа" hidden><img alt="Кусочек" hidden></div>'
+            '<button type="button" class="button" style="padding:9px 16px" disabled>'
+            'Отодвинуть кусочек</button>'
+            '<div class="help" role="status"></div></div>',
+            product.motion_base.url if product.motion_base else '',
+            product.motion_piece.url if product.motion_piece else '',
+        )
 
     actions = (
         'attach_standard_snippets',
@@ -261,6 +324,9 @@ class ProductAdminBase(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
 
+        if {'motion_base', 'motion_piece'}.intersection(form.changed_data):
+            refresh_motion_variants(obj)
+
         uploaded_files = request.FILES.getlist('extra_gallery_images')
         created = append_gallery_images(obj, uploaded_files)
 
@@ -296,7 +362,7 @@ class ProductAdminBase(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(ProductAdminBase):
-    readonly_fields = ('gallery_preview', 'image')
+    readonly_fields = ('gallery_preview', 'image', 'motion_preview')
     list_display = (
         'title',
         'category',
@@ -328,6 +394,7 @@ class ProductAdmin(ProductAdminBase):
         'manual_category',
         'source',
         'needs_review',
+        'motion_enabled',
         'is_active',
         'is_hit',
         'is_new',
@@ -357,6 +424,7 @@ class ProductAdmin(ProductAdminBase):
                 ),
             },
         ),
+        MOTION_FIELDSET,
         (
             'Основное',
             {
@@ -431,7 +499,7 @@ class NewSabyProductAdmin(ProductAdminBase):
         'saby_id',
     )
 
-    fields = (
+    main_fields = (
         'gallery_preview',
         'extra_gallery_images',
         'image',
@@ -451,9 +519,14 @@ class NewSabyProductAdmin(ProductAdminBase):
         'is_new',
         'sort_order',
     )
+    fieldsets = (
+        (None, {'fields': main_fields}),
+        MOTION_FIELDSET,
+    )
 
     readonly_fields = (
         'gallery_preview',
+        'motion_preview',
         'image',
         'saby_id',
         'saby_name',

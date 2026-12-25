@@ -6,6 +6,7 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from orders.models import Order
+from orders.saby_delivery_address import verified_address
 from orders.services import SabyOrderService, SabyOrderError
 from catalog.services.saby_catalog_service import SabyCatalogService
 
@@ -15,6 +16,10 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('order_ids', nargs='+', type=int)
+        parser.add_argument(
+            '--check-native', action='store_true',
+            help='Run the same address and tariff checks as native order creation, without sending the order.',
+        )
         parser.add_argument(
             '--delivery-cost', action='store_true',
             help='Also GET the delivery quote; does not update orders or local tariffs.',
@@ -185,6 +190,22 @@ class Command(BaseCommand):
                     result['state'] = {k: state.get(k) for k in ('state', 'payState', 'payments')}
                 except SabyOrderError as exc:
                     result['state_error'] = str(exc)
+            if options.get('check_native'):
+                district = result['configured_delivery']['district_id']
+                goods = (order.payment_amount or order.total_price) - order.delivery_price
+                status = 'not_native_delivery'
+                diagnostics = {}
+                if (result['delivery_mode'] == 'native' and district
+                        and order.delivery_type != Order.DeliveryType.PICKUP):
+                    _, status = verified_address(
+                        service._build_delivery_address_json(order, False), district,
+                        goods, order.delivery_price, SabyCatalogService().get_token(),
+                        diagnostics=diagnostics,
+                    )
+                result['native_check'] = {
+                    'status': status, 'goods': goods, 'expected_fee': order.delivery_price,
+                    **diagnostics,
+                }
             if options['delivery_cost']:
                 result['delivery_cost_probe'] = self.delivery_cost_probe(order, service)
             if options['normalized_address']:

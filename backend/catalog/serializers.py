@@ -50,6 +50,7 @@ class ProductSerializer(serializers.ModelSerializer):
     image = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
     image_variants = serializers.SerializerMethodField()
+    motion = serializers.SerializerMethodField()
     variants = serializers.SerializerMethodField()
     info_blocks = serializers.SerializerMethodField()
     can_order = serializers.SerializerMethodField()
@@ -70,6 +71,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'image',
             'images',
             'image_variants',
+            'motion',
             'price',
             'weight',
             'is_new',
@@ -119,6 +121,27 @@ class ProductSerializer(serializers.ModelSerializer):
             return [cover]
 
         return []
+
+    def get_motion(self, product):
+        if not (product.motion_enabled and product.motion_base and product.motion_piece):
+            return None
+        request = self.context.get('request')
+
+        def layer_url(field):
+            name = product.motion_variants.get(field.name, field.name)
+            url = field.storage.url(name)
+            return request.build_absolute_uri(url) if request else url
+
+        return {
+            'base': layer_url(product.motion_base),
+            'piece': layer_url(product.motion_piece),
+            'x': product.motion_x,
+            'y': product.motion_y,
+            'size': product.motion_size,
+            'dx': product.motion_dx,
+            'dy': product.motion_dy,
+            'haptic': product.motion_haptic,
+        }
 
     def get_variants(self, product):
         active_variants = getattr(product, 'active_variants', None)

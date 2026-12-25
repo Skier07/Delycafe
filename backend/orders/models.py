@@ -58,6 +58,8 @@ class BonusProgram(models.Model):
     gift_earn = models.BooleanField('Начисление с подарком', default=False)
     combo_spend = models.BooleanField('Списание с комбо', default=True)
     combo_earn = models.BooleanField('Начисление с комбо', default=True)
+    birthday_spend = models.BooleanField('Списание в день рождения', default=True)
+    birthday_earn = models.BooleanField('Начисление в день рождения', default=True)
 
     class Meta:
         verbose_name = verbose_name_plural = 'Бонусная программа'
@@ -75,7 +77,8 @@ class BonusProgram(models.Model):
                     pickup_discount_percent=self.pickup_discount_percent,
                     birthday_percent=self.birthday_percent, days_before=self.days_before,
                     days_after=self.days_after, gift_spend=self.gift_spend, gift_earn=self.gift_earn,
-                    combo_spend=self.combo_spend, combo_earn=self.combo_earn)
+                    combo_spend=self.combo_spend, combo_earn=self.combo_earn,
+                    birthday_spend=self.birthday_spend, birthday_earn=self.birthday_earn)
 
 
 class GiftRule(models.Model):

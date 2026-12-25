@@ -32,9 +32,17 @@ class DeliveryConfigAPIView(APIView):
         context = {'zones': {zone.code: zone for zone in zones}}
         customer = get_request_customer(request)
         program = BonusProgram.current()
+        birthday = available_year(customer, program)
+        promotions = program.public()
+        # Existing checkout clients use these percentages to enable bonus controls.
+        if birthday:
+            if not program.birthday_spend:
+                promotions['max_spend_percent'] = 0
+            if not program.birthday_earn:
+                promotions['earn_percent'] = 0
         response = Response(
             {
-                'birthday_discount_percent': program.birthday_percent if available_year(customer, program) else 0,
+                'birthday_discount_percent': program.birthday_percent if birthday else 0,
                 'zones': DeliveryZoneSerializer(zones, many=True, context=context).data,
                 'info_sections': DeliveryInfoSectionSerializer(
                     sections,
@@ -42,7 +50,7 @@ class DeliveryConfigAPIView(APIView):
                     context=context,
                 ).data,
                 'price_basis': 'after_discounts' if native_delivery_pricing() else 'products_total',
-                'promotions': program.public(),
+                'promotions': promotions,
             }
         )
         response['Cache-Control'] = 'no-store'

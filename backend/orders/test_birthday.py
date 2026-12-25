@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from catalog.models import Category, Product
@@ -13,7 +14,7 @@ from push.models import Birthday
 
 from .birthday import available_year, birthday_year
 from .catalog_pricing import apply_validated_item_prices
-from .models import Order
+from .models import BonusProgram, Order
 from .serializers import OrderCreateSerializer
 from .services import SabyOrderService, apply_partial_order_return, build_saby_comment
 
@@ -92,8 +93,48 @@ class BirthdayTests(TestCase):
         self.checkout()
         self.assertEqual(client.get(path).data['birthday_discount_percent'], 0)
 
+    def test_birthday_spending_blocked_but_earning_allowed(self):
+        BonusProgram.objects.update(birthday_spend=False)
+        with self.assertRaises(ValidationError) as error:
+            self.checkout(bonus=33)
+        self.assertIn('bonus_spent', error.exception.detail)
+        self.assertFalse(Order.objects.exists())
+        order = self.checkout()
+        self.assertEqual(order.discount_amount, 334)
+        self.assertEqual(order.bonus_earned, 63)
+
+    def test_birthday_earning_blocked_but_spending_allowed(self):
+        BonusProgram.objects.update(birthday_earn=False)
+        order = self.checkout(bonus=33)
+        self.assertEqual(order.bonus_spent, 33)
+        self.assertEqual(order.payment_amount, 2095)
+        self.assertEqual(order.bonus_earned, 0)
+        self.assertEqual(order.earn_percent, 0)
+
+    def test_no_birthday_restrictions_on_excluded_products(self):
+        BonusProgram.objects.update(birthday_earn=False, birthday_spend=False)
+        order = self.checkout((72,), bonus=33)
+        self.assertIsNone(order.birthday_year)
+        self.assertEqual(order.bonus_spent, 33)
+        self.assertGreater(order.bonus_earned, 0)
+
+    def test_checkout_percentages_for_existing_clients(self):
+        client = APIClient()
+        path = '/api/orders/delivery-config/'
+        token = create_customer_access_token(customer_id=self.customer.pk, phone=self.customer.phone)
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+        for spend, earn in [(True, True), (False, True), (True, False), (False, False)]:
+            BonusProgram.objects.update(birthday_spend=spend, birthday_earn=earn,
+                                        max_spend_percent=15, earn_percent=3)
+            data = client.get(path).data
+            self.assertEqual(data['birthday_discount_percent'], 20)
+            self.assertEqual(data['promotions']['max_spend_percent'], 15 if spend else 0)
+            self.assertEqual(data['promotions']['earn_percent'], 3 if earn else 0)
+        self.assertEqual(self.checkout().bonus_earned, 0)
+        normal = client.get(path).data['promotions']
+        self.assertEqual((normal['max_spend_percent'], normal['earn_percent']), (15, 3))
+
     def test_custom_birthday_settings(self):
-        from .models import BonusProgram
         from .history_serializers import OrderHistorySerializer
         BonusProgram.objects.update(birthday_percent=15, days_before=0, days_after=1)
         self.assertIsNone(birthday_year('01-02', date(2026, 1, 1), 0, 1))

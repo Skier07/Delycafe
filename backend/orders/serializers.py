@@ -437,6 +437,13 @@ class OrderCreateSerializer(serializers.Serializer):
         )
         if not discount_amount:
             year = None
+        if year:
+            if requested_bonus_spent > 0 and not program.birthday_spend:
+                raise serializers.ValidationError({
+                    'bonus_spent': 'Со скидкой на день рождения списать бонусы нельзя. '
+                                   'Отключите списание и повторите оформление.'
+                })
+            can_earn &= program.birthday_earn
         if not year and is_pickup_delivery(delivery_type):
             discount_amount = pickup_discount_amount(
                 (
@@ -485,6 +492,7 @@ class OrderCreateSerializer(serializers.Serializer):
             'program': program,
             'birthday_year': year,
             'birthday_prices': birthday_prices,
+            'earn_percent': program.earn_percent if can_earn else 0,
             'products_total': products_total,
             'delivery_price': delivery_price,
             'discount_amount': discount_amount,
@@ -632,7 +640,7 @@ class OrderCreateSerializer(serializers.Serializer):
             birthday_year=pricing['birthday_year'],
             pickup_percent=pricing['program'].pickup_discount_percent,
             birthday_percent=pricing['program'].birthday_percent,
-            earn_percent=pricing['program'].earn_percent,
+            earn_percent=pricing['earn_percent'],
             first_gift=any(r.get('_rule') and r['_rule'].first_only for r in items_data),
             bonus_spent=pricing['bonus_spent'],
             bonus_earned=pricing['bonus_earned'],

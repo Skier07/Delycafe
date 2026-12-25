@@ -10,6 +10,7 @@ import 'package:delycafe/utils/product_size_feedback.dart';
 import 'package:delycafe/widgets/catalog/cart_shortcut.dart';
 import 'package:delycafe/widgets/catalog/food_brand.dart';
 import 'package:delycafe/widgets/catalog/product_image.dart';
+import 'package:delycafe/widgets/catalog/product_motion_image.dart';
 import 'package:delycafe/widgets/catalog/product_size_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -482,6 +483,24 @@ class _ProductHeroState extends State<_ProductHero> {
         ? (MediaQuery.sizeOf(context).width * 0.7).clamp(320.0, 960.0)
         : 340.0;
 
+    Widget photo(int index) {
+      final url = images.isEmpty ? item.image : images[index];
+      final cover = ProductImage(
+        image: url,
+        variants: item.imageVariants[url] ?? const [],
+        width: double.infinity,
+        height: heroHeight,
+        fit: BoxFit.contain,
+      );
+      final motion = index == 0 ? item.motion : null;
+      return SizePreview(
+        title: widget.sizeTitle,
+        child: motion == null
+            ? cover
+            : ProductMotionImage(motion: motion, fallback: cover),
+      );
+    }
+
     return Container(
       height: heroHeight,
       width: double.infinity,
@@ -489,17 +508,7 @@ class _ProductHeroState extends State<_ProductHero> {
         fit: StackFit.expand,
         children: [
           if (images.length <= 1)
-            SizePreview(
-                title: widget.sizeTitle,
-                child: ProductImage(
-                  image: images.isNotEmpty ? images.first : item.image,
-                  variants: item.imageVariants[
-                          images.isNotEmpty ? images.first : item.image] ??
-                      const [],
-                  width: double.infinity,
-                  height: heroHeight,
-                  fit: BoxFit.contain,
-                ))
+            photo(0)
           else
             PageView.builder(
               controller: _pageController,
@@ -509,17 +518,7 @@ class _ProductHeroState extends State<_ProductHero> {
                   _currentPage = index;
                 });
               },
-              itemBuilder: (context, index) {
-                return SizePreview(
-                    title: widget.sizeTitle,
-                    child: ProductImage(
-                      image: images[index],
-                      variants: item.imageVariants[images[index]] ?? const [],
-                      width: double.infinity,
-                      height: heroHeight,
-                      fit: BoxFit.contain,
-                    ));
-              },
+              itemBuilder: (context, index) => photo(index),
             ),
           if (images.length > 1)
             Positioned(

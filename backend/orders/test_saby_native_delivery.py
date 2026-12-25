@@ -3,9 +3,11 @@ import json
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
+import requests
 from django.test import TestCase, override_settings
 
 from orders.models import Order, OrderItem
+from orders.saby_delivery_address import verified_address
 from orders.services import SabyOrderError, SabyOrderService, confirm_order_paid
 
 
@@ -32,6 +34,156 @@ def saby_tariff(district_id, goods_total):
     SABY_DELIVERY_MODE='native', SABY_DELIVERY_DISTRICT_IDS=DISTRICTS,
 )
 class SabyNativeDeliveryTests(TestCase):
+    address = {'Locality': 'Озёрск', 'Address': 'Пушкина, д. 10А', 'AptNum': '3'}
+    candidate = {
+        'Locality': 'Озерск', 'Address': 'Озерск, улица Пушкина, д. 10А',
+        'Street': 'улица Пушкина', 'HouseNum': 'д. 10а',
+        'Coordinates': {'Lat': 55.76, 'Lon': 60.7},
+    }
+
+    @staticmethod
+    def suggestions(*candidates):
+        return Mock(status_code=200, json=Mock(return_value={
+            'addresses': [{'addressJSON': json.dumps(c)} for c in candidates],
+        }))
+
+    def test_259_verified_address_keeps_single_native_fee(self):
+        order = self.make_order(2320, 250)
+        order.birthday_year = 2026
+        order.discount_amount = 464
+        order.payment_amount = order.total_price = 2106
+        order.address = self.address['Address']
+        order.address_locality = 'Озёрск'
+        order.address_apartment = '3'
+        order.address_floor = '5'
+        order.address_entrance = '1'
+        order.save()
+        order.items.update(birthday_unit_price=1856)
+        with (
+            patch('orders.services.SabyCatalogService.get_token', return_value='test'),
+            patch('orders.saby_delivery_address.requests.get', side_effect=[
+                self.suggestions(self.candidate),
+                Mock(status_code=200, json=Mock(return_value={'district': 7744, 'cost': 250})),
+            ]) as get,
+            patch('orders.services.requests.post', return_value=Mock(
+                status_code=200, json=Mock(return_value={'sale_id': 95683}),
+            )) as post,
+        ):
+            SabyOrderService().create_order(order)
+        post.assert_called_once()
+        payload = post.call_args.kwargs['json']
+        quote = get.call_args.kwargs['params']
+        self.assertEqual(quote['price'], 1856)
+        self.assertEqual(payload['delivery']['addressJSON'], quote['address'])
+        self.assertEqual(payload['delivery']['district'], 7744)
+        address = json.loads(quote['address'])
+        self.assertEqual(address['Coordinates'], self.candidate['Coordinates'])
+        self.assertEqual((address['AptNum'], address['Entrance'], address['Floor']), ('3', '1', '5'))
+        self.assertEqual([r['cost'] for r in payload['nomenclatures']], [1856])
+        service = SabyOrderService()
+        service._assert_sale_total(order, {'totalPrice': 2106})
+        for wrong in (1856, 2356):
+            with self.assertRaises(SabyOrderError):
+                service._assert_sale_total(order, {'totalPrice': wrong})
+
+    def test_rejects_other_house_street_locality_or_multiple_matches(self):
+        for candidates in (
+            [dict(self.candidate, HouseNum='10')],
+            [dict(self.candidate, Street='Пушкинская')],
+            [dict(self.candidate, Locality='Татыш')],
+            [dict(self.candidate, Coordinates=None)],
+            [self.candidate, self.candidate],
+        ):
+            with patch('orders.saby_delivery_address.requests.get',
+                       return_value=self.suggestions(*candidates)) as get:
+                address, _ = verified_address(self.address, 7744, 1856, 250, 'test')
+                self.assertIsNone(address)
+                get.assert_called_once()
+
+    def test_179_does_not_infer_house_from_suggestions(self):
+        with patch('orders.saby_delivery_address.requests.get') as get:
+            address, _ = verified_address(dict(self.address, Address='Пушкина'), 7744, 1540, 250, 'test')
+            self.assertIsNone(address)
+            get.assert_not_called()
+
+    def test_road_type_and_private_match_diagnostics(self):
+        source = dict(self.address, Address='пр-т Ленина, д. 10А')
+        for kind, expected in [('проспект', 'verified'), ('переулок', 'no_exact_match')]:
+            diagnostics = {}
+            candidate = dict(self.candidate, Street=f'Ленина {kind}', Address='Ленина, 10А')
+            with patch('orders.saby_delivery_address.requests.get', side_effect=[
+                self.suggestions(candidate),
+                Mock(status_code=200, json=Mock(return_value={'district': 7744, 'cost': 250})),
+            ]) as get:
+                _, status = verified_address(source, 7744, 1856, 250, 'test', diagnostics=diagnostics)
+            self.assertEqual(status, expected)
+            self.assertEqual(get.call_count, 2 if status == 'verified' else 1)
+            details = diagnostics['candidates'][0]
+            self.assertTrue(details['street_name_matches'])
+            self.assertEqual(details['street_matches'], status == 'verified')
+            self.assertEqual(details['saby_road_type'], kind)
+            for private in ('Ленина', '10А', '10а', '55.76', 'Озерск'):
+                self.assertNotIn(private, str(diagnostics))
+
+    def test_259_unspecified_type_and_city_in_separate_field(self):
+        candidate = dict(self.candidate, Locality='Озёрский городской округ',
+                         City='Озерск', Street='проспект Пушкина')
+        diagnostics = {}
+        with patch('orders.saby_delivery_address.requests.get', side_effect=[
+            self.suggestions(candidate),
+            Mock(status_code=200, json=Mock(return_value={'district': 7744, 'cost': 250})),
+        ]) as get:
+            normalized, status = verified_address(
+                self.address, 7744, 1856, 250, 'test', diagnostics=diagnostics,
+            )
+        self.assertEqual(status, 'verified')
+        self.assertTrue(diagnostics['candidates'][0]['locality_matches'])
+        self.assertTrue(diagnostics['candidates'][0]['street_matches'])
+        self.assertEqual(get.call_args.kwargs['params']['address'], normalized)
+        self.assertEqual(get.call_args.kwargs['params']['price'], 1856)
+        for source, choices in (
+            (dict(self.address, Address='ул. Пушкина, 10А'), [candidate]),
+            (self.address, [candidate, self.candidate]),
+            (self.address, [dict(candidate, HouseNum='10Б')]),
+            (self.address, [dict(candidate, Locality='п. Татыш')]),
+            (self.address, [dict(candidate, City='Другой город')]),
+        ):
+            with patch('orders.saby_delivery_address.requests.get',
+                       return_value=self.suggestions(*choices)) as get:
+                self.assertIsNone(verified_address(source, 7744, 1856, 250, 'test')[0])
+                get.assert_called_once()
+
+    def test_quote_requires_district_and_exact_price_including_free_delivery(self):
+        for district, cost, result in (
+            (7745, 0, 'district_mismatch'), (7744, 250, 'cost_mismatch'),
+            (7744, None, 'lookup_failed'), (7744, 0, 'verified'),
+        ):
+            with patch('orders.saby_delivery_address.requests.get', side_effect=[
+                self.suggestions(self.candidate),
+                Mock(status_code=200, json=Mock(return_value={'district': district, 'cost': cost})),
+            ]):
+                normalized, reason = verified_address(self.address, 7744, 2100, 0, 'test')
+                self.assertEqual(reason, result)
+                self.assertEqual(bool(normalized), result == 'verified')
+
+    def test_timeout_keeps_original_address_without_inserting_delivery(self):
+        order = self.make_order(1350, 250)
+        order.address_locality = 'Озерск'
+        order.address = 'Пушкина, 10'
+        order.save(update_fields=['address_locality', 'address'])
+        with (
+            patch('orders.services.SabyCatalogService.get_token', return_value='test'),
+            patch('orders.saby_delivery_address.requests.get', side_effect=requests.Timeout()),
+            patch('orders.services.requests.post', return_value=Mock(
+                status_code=200, json=Mock(return_value={'sale_id': 123}),
+            )) as post,
+        ):
+            SabyOrderService().create_order(order)
+        post.assert_called_once()
+        payload = post.call_args.kwargs['json']
+        self.assertEqual(json.loads(payload['delivery']['addressJSON'])['Address'], order.address)
+        self.assertEqual([r['cost'] for r in payload['nomenclatures']], [1350])
+
     def make_order(self, goods_total, delivery_price, zone='ozersk'):
         order = Order.objects.create(
             phone='79000000000', delivery_type=zone, address='Тестовый адрес',

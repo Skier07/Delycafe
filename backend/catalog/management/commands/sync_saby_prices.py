@@ -3,6 +3,7 @@ from django.db import transaction
 
 from catalog.models import Product, ProductVariant
 from catalog.services.saby_catalog_service import SabyCatalogService
+from catalog.services.storefront_prices import refresh_storefront_prices
 
 
 class Command(BaseCommand):
@@ -44,7 +45,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f'Вариантов: {stats["variants"]}'))
         self.stdout.write(
             self.style.SUCCESS(
-                f'Карточек с вариантами (мин. цена): {stats["variant_products"]}'
+            f'Обновлено цен на витрине для карточек с вариантами: {stats["variant_products"]}'
             )
         )
         self.stdout.write(self.style.WARNING(f'Не найдено в Django: {stats["missing"]}'))
@@ -121,25 +122,7 @@ class Command(BaseCommand):
 
             self._sync_single_anonymous_variant(product, new_price, stats)
 
-        for product in Product.objects.filter(
-            id__in=touched_variant_product_ids,
-            has_variants=True,
-        ).prefetch_related('variants'):
-            active_prices = [
-                variant.price
-                for variant in product.variants.all()
-                if variant.is_active
-            ]
-
-            if not active_prices:
-                continue
-
-            min_price = min(active_prices)
-
-            if product.price != min_price:
-                product.price = min_price
-                product.save(update_fields=['price'])
-                stats['variant_products'] += 1
+        stats['variant_products'] = refresh_storefront_prices(touched_variant_product_ids)
 
         stats['missing'] = len(set(prices) - seen_ids)
         return stats
