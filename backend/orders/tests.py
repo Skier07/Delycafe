@@ -1,13 +1,14 @@
 from django.test import TestCase
 
 from customers.models import BonusTransaction, Customer
-from orders.models import Order
+from orders.models import Order, OrderPause
 from orders.serializers import OrderCreateSerializer
 from orders.services import _record_bonus_earn
 
 
 class BonusLedgerTests(TestCase):
     def setUp(self):
+        OrderPause.objects.update(enabled=False)
         self.customer = Customer.objects.create(
             phone='79000000001',
             bonus_balance=500,

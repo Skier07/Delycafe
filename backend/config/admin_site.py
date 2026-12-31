@@ -19,7 +19,7 @@ MENU_GROUPS = (
     ('settings', 'SETTINGS', (
         ('customers', 'CustomerRefreshToken'), ('customers', 'BonusTransaction'),
         ('customers', 'Customer'), ('orders', 'OrderReturn'), ('orders', 'Order'),
-        ('orders', 'DeliveryZone'), ('orders', 'OrderItem'),
+        ('orders', 'OrderPause'), ('orders', 'DeliveryZone'), ('orders', 'OrderItem'),
     )),
     ('auth', 'ПОЛЬЗОВАТЕЛИ И ГРУППЫ', (
         ('auth', 'Group'), ('auth', 'User'),

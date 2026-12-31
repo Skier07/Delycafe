@@ -1,8 +1,10 @@
 import 'package:delycafe/ui/components/glass/glass_back_button.dart';
 import 'dart:async';
 
+import 'package:delycafe/exceptions/ordering_closed.dart';
 import 'package:delycafe/screens/checkout_screens.dart';
 import 'package:delycafe/services/cart_service.dart';
+import 'package:delycafe/services/delivery_config_service.dart';
 import 'package:delycafe/services/legal_consent_service.dart';
 import 'package:delycafe/ui/tokens/app_colors.dart';
 import 'package:delycafe/utils/delivery_schedule.dart';
@@ -22,6 +24,14 @@ class CartScreen extends StatefulWidget {
 
 class _CartScreenState extends State<CartScreen> {
   Timer? _scheduleTimer;
+  final _closedBanner = GlobalKey<OrderingClosedBannerState>();
+
+  Future<void> _showClosedNotice() async {
+    final config = await DeliveryConfigService.instance.fetch(forceRefresh: true);
+    if (!mounted || _isAcceptingOrders) return;
+    final notice = OrderingClosed.fromNotice(config.zones.first.checkoutDescription);
+    _closedBanner.currentState?.show(reopening: notice?.reopening);
+  }
 
   @override
   void initState() {
@@ -84,12 +94,7 @@ class _CartScreenState extends State<CartScreen> {
           ? const _EmptyCart()
           : Column(
               children: [
-                if (!_isAcceptingOrders) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                    child: OrderingClosedBanner(now: _now),
-                  ),
-                ],
+                OrderingClosedBanner(key: _closedBanner),
                 if (preorderBlock != null) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -331,7 +336,7 @@ class _CartScreenState extends State<CartScreen> {
                                               ),
                                             );
                                           }
-                                        : null,
+                                        : _showClosedNotice,
                             child: Container(
                               alignment: Alignment.center,
                               padding:

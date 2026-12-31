@@ -26,7 +26,7 @@ from .delivery_pricing import (
     native_delivery_pricing,
 )
 from .saby_delivery_sync import DeliverySyncError, sync_delivery_tariffs
-from .delivery_schedule import validate_order_delivery_window
+from .delivery_schedule import check_order_pause, validate_order_delivery_window
 from .models import BonusProgram, Order, OrderItem
 from .promotions import (
     APP_FIRST_ORDER_DISCOUNT_ENABLED,
@@ -631,6 +631,8 @@ class OrderCreateSerializer(serializers.Serializer):
             requested_bonus_spent=requested_bonus_spent,
         )
 
+        # A tariff refresh or customer lock can take checkout past closing time.
+        check_order_pause(timezone.now())
         order = Order.objects.create(
             **validated_data,
             customer=customer,

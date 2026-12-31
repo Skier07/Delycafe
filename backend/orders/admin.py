@@ -9,8 +9,36 @@ from orders.services import OrderReturnError, rollback_order, settle_order_retur
 
 from .models import (
     BonusProgram, GiftRule, Combo, ComboSlot, DeliveryInfoSection, DeliveryPriceTier, DeliveryZone, MenuOffer, Order,
-    OrderItem, OrderReturn, OrderReturnItem,
+    OrderItem, OrderPause, OrderReturn, OrderReturnItem,
 )
+
+
+@admin.register(OrderPause)
+class OrderPauseAdmin(admin.ModelAdmin):
+    list_display = ('__str__', 'status', 'starts_at', 'ends_at')
+    list_filter = ('enabled',)
+    fieldsets = (
+        ('Перерыв в приёме заказов', {
+            'description': (
+                'Время по Екатеринбургу. Перерыв действует с указанной минуты для доставки и самовывоза. '
+                'Меню, история и ранее оформленные заказы остаются доступны. '
+                'По окончании перерыва действует обычный график кухни. '
+                'Уведомление при оформлении формируется автоматически.'
+            ),
+            'fields': ('title', 'enabled', 'starts_at', 'ends_at'),
+        }),
+    )
+
+    @admin.display(description='Состояние')
+    def status(self, obj):
+        now = timezone.now()
+        if not obj.enabled:
+            return 'Отключён'
+        if now < obj.starts_at:
+            return 'Запланирован'
+        if now < obj.ends_at:
+            return 'Действует сейчас'
+        return 'Завершён'
 
 
 class ExistingProductsOnly:

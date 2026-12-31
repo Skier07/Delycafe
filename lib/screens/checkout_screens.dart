@@ -14,6 +14,7 @@ import 'package:delycafe/services/legal_consent_service.dart';
 import 'package:delycafe/services/order_api_service.dart';
 import 'package:delycafe/services/payment_api_service.dart';
 import 'package:delycafe/ui/tokens/app_colors.dart';
+import 'package:delycafe/utils/checkout_error.dart';
 import 'package:delycafe/utils/haptic_feedback.dart';
 import 'package:delycafe/utils/url_allowlist.dart';
 import 'package:delycafe/widgets/checkout/guest_checkout_form.dart';
@@ -290,7 +291,8 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                             paymentUrl =
                                 normalizePaymentUrl(session.paymentUrl);
                           } catch (error) {
-                            paymentError ??= error.toString();
+                            paymentError ??= checkoutErrorMessage(error,
+                                fallback: paymentErrorFallback);
                           }
                         }
 
@@ -307,7 +309,8 @@ class _CheckoutScreensState extends State<CheckoutScreens> {
                               paymentUrl = refreshed;
                             }
                           } catch (error) {
-                            paymentError ??= error.toString();
+                            paymentError ??= checkoutErrorMessage(error,
+                                fallback: paymentErrorFallback);
                           }
                         }
 

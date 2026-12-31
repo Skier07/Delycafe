@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:delycafe/config/api_config.dart';
 import 'package:delycafe/services/api_auth_storage.dart';
+import 'package:delycafe/utils/checkout_error.dart';
 import 'package:http/http.dart' as http;
 
 class PaymentSession {
@@ -75,16 +76,16 @@ class PaymentApiService {
     );
 
     if (response.statusCode != 200) {
-      throw Exception(
-        'Не удалось создать платёж: ${response.statusCode}\n'
-        '${utf8.decode(response.bodyBytes)}',
-      );
+      throw Exception(checkoutResponseMessage(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+        fallback: 'Не удалось создать платёж. Попробуйте позже.',
+      ));
     }
 
     final decoded = jsonDecode(utf8.decode(response.bodyBytes));
 
     if (decoded is! Map<String, dynamic>) {
-      throw Exception('Неверный формат ответа платежа');
+      throw Exception(paymentErrorFallback);
     }
 
     return PaymentSession.fromJson(decoded);
@@ -104,16 +105,16 @@ class PaymentApiService {
     );
 
     if (response.statusCode != 200) {
-      throw Exception(
-        'Не удалось проверить оплату: ${response.statusCode}\n'
-        '${utf8.decode(response.bodyBytes)}',
-      );
+      throw Exception(checkoutResponseMessage(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+        fallback: paymentErrorFallback,
+      ));
     }
 
     final decoded = jsonDecode(utf8.decode(response.bodyBytes));
 
     if (decoded is! Map<String, dynamic>) {
-      throw Exception('Неверный формат статуса оплаты');
+      throw Exception(paymentErrorFallback);
     }
 
     return PaymentStatusResult.fromJson(decoded);

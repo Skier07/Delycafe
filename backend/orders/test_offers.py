@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -9,7 +10,7 @@ from rest_framework.exceptions import ValidationError
 from catalog.models import Category, Product, ProductVariant
 from customers.models import Customer
 from orders.catalog_pricing import apply_validated_item_prices
-from orders.models import BonusProgram, GiftRule, Combo, ComboSlot, MenuOffer, Order
+from orders.models import BonusProgram, GiftRule, Combo, ComboSlot, MenuOffer, Order, OrderPause
 from orders.serializers import OrderCreateSerializer, OrderSerializer
 from orders.services import SabyOrderService, _record_bonus_earn
 
@@ -17,6 +18,7 @@ from orders.services import SabyOrderService, _record_bonus_earn
 @override_settings(SABY_PRICE_LIST_ID=4, SABY_DELIVERY_MODE='native')
 class MenuOfferTests(TestCase):
     def setUp(self):
+        OrderPause.objects.update(enabled=False)
         self.offer = MenuOffer.objects.create(gift_enabled=True)
         self.lunch = Combo.objects.create(title='Бизнес-ланч', enabled=True, legacy_lunch_id=self.offer.pk)
         self.customer = Customer.objects.create(phone='79000000011', bonus_balance=100)
@@ -314,7 +316,8 @@ class MenuOfferTests(TestCase):
         Order.objects.update(payment_status=Order.PaymentStatus.PAID)
         self.assertFalse(self.client.get(path, HTTP_AUTHORIZATION='Bearer ' + token).json()['gift_rules'])
 
-    def test_checkout_with_gift_by_amount_and_same_retry(self):
+    @patch('django.utils.timezone.now', return_value=datetime.fromisoformat('2027-01-05T12:00:00+05:00'))
+    def test_checkout_with_gift_by_amount_and_same_retry(self, clock):
         gift = self.make_rule(min_total=540)
         data = dict(
             checkout_key=str(uuid4()), phone=self.customer.phone, delivery_type='pickup',

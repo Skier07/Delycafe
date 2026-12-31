@@ -1,9 +1,10 @@
 from datetime import date, datetime, time, timedelta
 
 from django.utils import timezone
+from django.utils.formats import date_format
 
 from orders.delivery_pricing import lead_minutes_for_delivery
-from orders.models import Order
+from orders.models import Order, OrderPause
 
 OPEN_TIME = time(10, 0)
 # Вс–чт: приём заказов до 20:30, пт–сб: до 21:30.
@@ -61,16 +62,64 @@ def max_delivery_datetime(now: datetime) -> datetime:
     return combine_local(today, last_slot_for_date(today))
 
 
+def _regular_opening(at: datetime) -> datetime:
+    """Первый рабочий момент начиная с at по обычному расписанию."""
+    local = timezone.localtime(at)
+    day = local.date()
+    if local.time() < OPEN_TIME:
+        return combine_local(day, OPEN_TIME)
+    if local.time() >= last_slot_for_date(day):
+        return combine_local(day + timedelta(days=1), OPEN_TIME)
+    return local
+
+
+def _pauses(now: datetime):
+    return OrderPause.objects.filter(enabled=True, ends_at__gt=now).order_by('starts_at')
+
+
+def _reopening(at: datetime, pauses: list[OrderPause]) -> datetime:
+    opening = _regular_opening(at)
+    for pause in pauses:
+        if pause.starts_at > opening:
+            break
+        if opening < pause.ends_at:
+            opening = _regular_opening(pause.ends_at)
+    return opening
+
+
+def _closed_message(opening: datetime) -> str:
+    return f'Приём заказов приостановлен. Ждём вас {date_format(opening, "j E")} с {opening:%H:%M}!'
+
+
+def pause_notice(now: datetime) -> str:
+    pauses = list(_pauses(now))
+    if not pauses:
+        return ''
+    start = timezone.localtime(pauses[0].starts_at)
+    if start <= now:
+        return _closed_message(_reopening(now, pauses))
+    if start.date() == timezone.localdate(now) and OPEN_TIME < start.time() < last_slot_for_date(start.date()):
+        opening = _reopening(start, pauses)
+        return (
+            f'{date_format(start, "j E")} принимаем заказы до {start:%H:%M}. '
+            f'Снова откроемся {date_format(opening, "j E")} в {opening:%H:%M}.'
+        )
+    return ''
+
+
+def check_order_pause(now: datetime) -> None:
+    pauses = list(_pauses(now))
+    if pauses and pauses[0].starts_at <= now:
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError(
+            {'detail': _closed_message(_reopening(now, pauses))},
+            code='ordering_closed',
+        )
+
+
 def is_kitchen_closed(now: datetime) -> bool:
-    local_now = timezone.localtime(now)
-    today = local_now.date()
-    open_dt = combine_local(today, OPEN_TIME)
-    close_dt = combine_local(today, last_slot_for_date(today))
-
-    if local_now < open_dt:
-        return True
-
-    return local_now >= close_dt
+    return _regular_opening(now) != now or _pauses(now).filter(starts_at__lte=now).exists()
 
 
 def is_ordering_open(now: datetime, delivery_type: str) -> bool:
@@ -90,15 +139,12 @@ def has_delivery_slots_today(now: datetime, delivery_type: str) -> bool:
 
 
 def next_ordering_opens_at(now: datetime) -> datetime:
-    local_now = timezone.localtime(now)
-    today = local_now.date()
-    open_today = combine_local(today, OPEN_TIME)
-
-    if local_now < open_today:
-        return open_today
-
-    tomorrow = today + timedelta(days=1)
-    return combine_local(tomorrow, OPEN_TIME)
+    pauses = list(_pauses(now))
+    opening = _reopening(now, pauses)
+    if opening > now:
+        return opening
+    tomorrow = timezone.localdate(now) + timedelta(days=1)
+    return _reopening(combine_local(tomorrow, OPEN_TIME), pauses)
 
 
 def available_slot_times(now: datetime, delivery_type: str) -> list[str]:
@@ -131,11 +177,13 @@ def validate_order_delivery_window(
 ) -> None:
     from rest_framework import serializers
 
-    if is_kitchen_closed(now):
+    check_order_pause(now)
+    if _regular_opening(now) != now:
         opens_at = next_ordering_opens_at(now)
         raise serializers.ValidationError(
             'Приём заказов сейчас закрыт. '
-            f'Оформление снова будет доступно с {opens_at.strftime("%H:%M")}.'
+            f'Оформление снова будет доступно {date_format(opens_at, "j E")} с {opens_at:%H:%M}.',
+            code='ordering_closed',
         )
 
     if delivery_time_type != Order.DeliveryTimeType.BY_TIME:

@@ -3,7 +3,9 @@ import 'dart:math';
 
 import 'package:delycafe/config/api_config.dart';
 import 'package:delycafe/exceptions/auth_required_exception.dart';
+import 'package:delycafe/exceptions/ordering_closed.dart';
 import 'package:delycafe/services/api_auth_storage.dart';
+import 'package:delycafe/utils/checkout_error.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -130,9 +132,11 @@ class OrderApiService {
     final response = await http
         .post(
           uri,
-          headers: await ApiAuthStorage.instance.authorizedHeaders(
-            jsonContentType: true,
-          ),
+          headers: {
+            ...await ApiAuthStorage.instance
+                .authorizedHeaders(jsonContentType: true),
+            'Accept': 'application/json',
+          },
           body: body,
         )
         .timeout(const Duration(seconds: 60));
@@ -143,18 +147,22 @@ class OrderApiService {
       throw const AuthRequiredException();
     }
 
-    if (response.statusCode == 400) await clearPendingCheckout();
+    if (response.statusCode == 400) {
+      await clearPendingCheckout();
+      final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+      final closed = OrderingClosed.fromApiError(body);
+      if (closed != null) throw closed;
+      throw Exception(checkoutResponseMessage(body,
+          fallback: 'Проверьте состав корзины и данные заказа.'));
+    }
     if (response.statusCode != 201) {
-      throw Exception(
-        'Ошибка оформления заказа: ${response.statusCode}\n'
-        '${utf8.decode(response.bodyBytes)}',
-      );
+      throw Exception(checkoutErrorFallback);
     }
 
     final decoded = jsonDecode(utf8.decode(response.bodyBytes));
 
     if (decoded is! Map<String, dynamic>) {
-      throw Exception('Неверный формат ответа заказа');
+      throw Exception(checkoutErrorFallback);
     }
 
     return OrderCreateResult.fromJson(decoded);

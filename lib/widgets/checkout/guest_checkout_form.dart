@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:delycafe/constants/app_features.dart';
 import 'package:delycafe/constants/bonus_rules.dart';
+import 'package:delycafe/exceptions/ordering_closed.dart';
 import 'package:delycafe/models/content_post.dart';
 import 'package:delycafe/models/customer_address.dart';
 import 'package:delycafe/models/delivery_config.dart';
@@ -13,6 +14,7 @@ import 'package:delycafe/services/checkout_draft_service.dart';
 import 'package:delycafe/services/legal_consent_service.dart';
 import 'package:delycafe/ui/components/buttons/auth_button.dart';
 import 'package:delycafe/ui/tokens/app_colors.dart';
+import 'package:delycafe/utils/checkout_error.dart';
 import 'package:delycafe/utils/delivery_address_parser.dart';
 import 'package:delycafe/utils/street_house_address.dart';
 import 'package:delycafe/widgets/checkout/street_house_fields.dart';
@@ -136,6 +138,7 @@ class GuestCheckoutForm extends StatefulWidget {
 class _GuestCheckoutFormState extends State<GuestCheckoutForm>
     with WidgetsBindingObserver {
   final _formKey = GlobalKey<FormState>();
+  final _closedBanner = GlobalKey<OrderingClosedBannerState>();
 
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
@@ -158,6 +161,7 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
 
   bool _useBonuses = false;
   bool _isSubmitting = false;
+  bool _refreshingPause = false;
   bool _priceAfterDiscounts = false;
   int _birthdayPercent = 0;
   int _configRevision = 0;
@@ -187,7 +191,12 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
 
   DateTime get _now => DeliverySchedule.now;
 
+  OrderingClosed? get _pause => OrderingClosed.fromNotice(
+        _selectedZone?.checkoutDescription ?? '',
+      );
+
   bool get _isAcceptingOrders => DeliverySchedule.isAcceptingOrders(_now);
+  bool get _showOpeningTime => !_isAcceptingOrders || _pause != null;
 
   String? get _preorderBlockMessage {
     final cart = context.read<CartService>();
@@ -329,8 +338,13 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
     }
 
     _scheduleTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!mounted) return;
+      if (!mounted || _isSubmitting) return;
 
+      if (_pause != null &&
+          _isAcceptingOrders &&
+          ModalRoute.isCurrentOf(context) == true) {
+        unawaited(_refreshPause());
+      }
       setState(_syncDeliveryTimeWithSchedule);
     });
 
@@ -351,6 +365,16 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
     if (!_policy.spend) _useBonuses = false;
   }
 
+  Future<void> _refreshPause() async {
+    if (_refreshingPause) return;
+    _refreshingPause = true;
+    try {
+      await _loadDeliveryConfig();
+    } finally {
+      _refreshingPause = false;
+    }
+  }
+
   Future<void> _loadDeliveryConfig({bool requireFresh = false}) async {
     final revision = ++_configRevision;
     final config = await DeliveryConfigService.instance.fetchForCheckout(
@@ -361,6 +385,7 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
       return;
     }
 
+    final oldReopening = _pause?.reopening;
     setState(() {
       _birthdayPercent = config.birthdayDiscountPercent;
       _zones = config.zones;
@@ -375,6 +400,14 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
       _clearAddressIfNotNeeded();
       _syncDeliveryTimeWithSchedule();
     });
+    final banner = _closedBanner.currentState;
+    if (banner != null && banner.visible) {
+      if (!_showOpeningTime) {
+        banner.hide();
+      } else if (oldReopening != _pause?.reopening) {
+        banner.show(reopening: _pause?.reopening);
+      }
+    }
   }
 
   @override
@@ -689,18 +722,8 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
       leadMinutes: _scheduleLeadMinutes,
     );
 
-    if (slots.isEmpty) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            DeliverySchedule.isKitchenClosed(_now)
-                ? DeliverySchedule.closedSubmitButtonLabel(_now)
-                : DeliverySchedule.closedMessage(_now),
-          ),
-        ),
-      );
+    if (slots.isEmpty || _pause != null) {
+      _closedBanner.currentState?.show(reopening: _pause?.reopening);
       return;
     }
 
@@ -820,16 +843,47 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
   Future<void> _submit() async {
     if (_isSubmitting) return;
 
-    if (!_formKey.currentState!.validate()) return;
-
-    if (!_isAcceptingOrders) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(DeliverySchedule.closedMessage(_now)),
-        ),
-      );
+    if (_showOpeningTime) {
+      _closedBanner.currentState?.show(reopening: _pause?.reopening);
+      unawaited(_refreshPause());
       return;
     }
+
+    final previousAmount = _totalWithDelivery;
+    final previousZone = _selectedZoneCode;
+    setState(() => _isSubmitting = true);
+    try {
+      // Recheck the schedule even when the form was opened before the break.
+      await _loadDeliveryConfig(requireFresh: true);
+      if (!mounted) return;
+      final pause = _pause;
+      if (pause != null || !_isAcceptingOrders) {
+        _closedBanner.currentState?.show(reopening: pause?.reopening);
+        return;
+      }
+      if (previousZone != _selectedZoneCode) {
+        throw Exception(
+            'Выбранное направление доставки недоступно. Выберите другое направление.');
+      }
+      await _submitOpenOrder(previousAmount);
+    } on OrderingClosed catch (closed) {
+      // A pause may also begin between the price check and the order POST.
+      if (!mounted) return;
+      _closedBanner.currentState?.show(reopening: closed.reopening);
+      unawaited(_loadDeliveryConfig());
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(checkoutErrorMessage(error))),
+      );
+      unawaited(_loadDeliveryConfig());
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _submitOpenOrder(int previousAmount) async {
+    if (!_formKey.currentState!.validate()) return;
 
     final preorderBlock = _preorderBlockMessage;
 
@@ -859,89 +913,62 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
     }
 
     final fullPhone = '+7$phoneDigits';
-    final previousAmount = _totalWithDelivery;
-    final previousZone = _selectedZoneCode;
-    setState(() => _isSubmitting = true);
-
-    try {
-      await _loadDeliveryConfig(requireFresh: true);
-      if (!mounted) return;
-      if (previousZone != _selectedZoneCode) {
+    final zone = _selectedZone!;
+    if (zone.pricingMode == 'tiered' && zone.tiers.isNotEmpty) {
+      final minimum = zone.tiers
+          .map((tier) => tier.minCartTotal)
+          .reduce((a, b) => a < b ? a : b);
+      if (_deliveryBase < minimum) {
         throw Exception(
-            'Выбранное направление доставки недоступно. Выберите другое направление.');
+            'Минимальная сумма товаров для этой доставки — $minimum ₽ после скидок и бонусов.');
       }
-      final zone = _selectedZone!;
-      if (zone.pricingMode == 'tiered' && zone.tiers.isNotEmpty) {
-        final minimum = zone.tiers
-            .map((tier) => tier.minCartTotal)
-            .reduce((a, b) => a < b ? a : b);
-        if (_deliveryBase < minimum) {
-          throw Exception(
-              'Минимальная сумма товаров для этой доставки — $minimum ₽ после скидок и бонусов.');
-        }
-      }
-      if (!_formKey.currentState!.validate()) return;
-      final accepted = await confirmCheckoutPriceChange(
-        context,
-        previousAmount: previousAmount,
-        currentAmount: _totalWithDelivery,
-      );
-      if (!accepted || !mounted) return;
-
-      if (context.read<AuthService>().isLoggedIn) {
-        try {
-          await legalConsent.ensureSyncedForOrder();
-        } catch (error) {
-          if (!mounted) return;
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Не удалось сохранить согласия: $error'),
-            ),
-          );
-          return;
-        }
-      }
-
-      final data = GuestCheckoutData(
-        name: _nameController.text.trim(),
-        phone: fullPhone,
-        deliveryTypeCode: _selectedZoneCode,
-        deliveryPrice: _deliveryPrice,
-        totalPrice: _totalWithDelivery,
-        address: _addressForSubmit,
-        addressLocality: _needsAddress
-            ? (_selectedZone?.defaultLocality ?? '')
-            : (_selectedZone?.defaultLocality ?? ''),
-        addressEntrance: _needsAddress ? _entranceController.text.trim() : '',
-        addressFloor: _needsAddress ? _floorController.text.trim() : '',
-        addressApartment: _needsAddress ? _apartmentController.text.trim() : '',
-        urgency: _urgency,
-        deliveryTime: _urgency == DeliveryUrgency.byTime
-            ? _timeController.text.trim()
-            : null,
-        paymentMethod: _paymentMethod,
-        comment: _commentController.text.trim(),
-        bonusSpent: _bonusSpent,
-      );
-
-      await widget.onSubmit(data);
-    } catch (error) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Не удалось оформить заказ: $error'),
-        ),
-      );
-    } finally {
-      if (!mounted) return;
-
-      setState(() {
-        _isSubmitting = false;
-      });
-      unawaited(_loadDeliveryConfig());
     }
+    final accepted = await confirmCheckoutPriceChange(
+      context,
+      previousAmount: previousAmount,
+      currentAmount: _totalWithDelivery,
+    );
+    if (!accepted || !mounted) return;
+
+    if (context.read<AuthService>().isLoggedIn) {
+      try {
+        await legalConsent.ensureSyncedForOrder();
+      } catch (_) {
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Не удалось сохранить согласия. Повторите попытку.'),
+          ),
+        );
+        return;
+      }
+    }
+
+    final data = GuestCheckoutData(
+      name: _nameController.text.trim(),
+      phone: fullPhone,
+      deliveryTypeCode: _selectedZoneCode,
+      deliveryPrice: _deliveryPrice,
+      totalPrice: _totalWithDelivery,
+      address: _addressForSubmit,
+      addressLocality: _needsAddress
+          ? (_selectedZone?.defaultLocality ?? '')
+          : (_selectedZone?.defaultLocality ?? ''),
+      addressEntrance: _needsAddress ? _entranceController.text.trim() : '',
+      addressFloor: _needsAddress ? _floorController.text.trim() : '',
+      addressApartment: _needsAddress ? _apartmentController.text.trim() : '',
+      urgency: _urgency,
+      deliveryTime: _urgency == DeliveryUrgency.byTime
+          ? _timeController.text.trim()
+          : null,
+      paymentMethod: _paymentMethod,
+      comment: _commentController.text.trim(),
+      bonusSpent: _bonusSpent,
+    );
+
+    await widget.onSubmit(data);
+    if (mounted) unawaited(_loadDeliveryConfig());
   }
 
   @override
@@ -953,10 +980,7 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!_isAcceptingOrders) ...[
-            OrderingClosedBanner(now: _now),
-            const SizedBox(height: 20),
-          ],
+          OrderingClosedBanner(key: _closedBanner),
           if (_preorderBlockMessage != null) ...[
             Container(
               width: double.infinity,
@@ -1164,103 +1188,97 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
               ],
             ),
           ],
-          const SizedBox(height: 24),
-          const _BlockTitle('Когда доставить'),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _ChoiceCard(
-                  title: 'Как можно скорее',
-                  subtitle: DeliverySchedule.asapChoiceLabel(
-                    _now,
-                    _selectedZoneCode,
-                    leadMinutes: _scheduleLeadMinutes,
+          if (!_showOpeningTime) ...[
+            const SizedBox(height: 24),
+            const _BlockTitle('Когда доставить'),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _ChoiceCard(
+                    title: 'Как можно скорее',
+                    subtitle: DeliverySchedule.asapChoiceLabel(
+                      _now,
+                      _selectedZoneCode,
+                      leadMinutes: _scheduleLeadMinutes,
+                    ),
+                    selected: _urgency == DeliveryUrgency.asap,
+                    onTap: () {
+                      setState(() {
+                        _urgency = DeliveryUrgency.asap;
+                        _syncDeliveryTimeWithSchedule();
+                      });
+                      _scheduleDraftSave();
+                    },
                   ),
-                  selected: _urgency == DeliveryUrgency.asap,
-                  onTap: () {
-                    setState(() {
-                      _urgency = DeliveryUrgency.asap;
-                      _syncDeliveryTimeWithSchedule();
-                    });
-                    _scheduleDraftSave();
-                  },
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _ChoiceCard(
-                  title: 'Ко времени',
-                  subtitle: _isAcceptingOrders
-                      ? (_timeController.text.trim().isNotEmpty
-                          ? _timeController.text.trim()
-                          : 'выберите')
-                      : DeliverySchedule.previewTimeLabel(
-                          _now,
-                          _selectedZoneCode,
-                          leadMinutes: _scheduleLeadMinutes,
-                        ),
-                  selected: _urgency == DeliveryUrgency.byTime,
-                  onTap: () {
-                    setState(() {
-                      _urgency = DeliveryUrgency.byTime;
-                      _syncDeliveryTimeWithSchedule();
-                    });
-                    _scheduleDraftSave();
-                  },
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ChoiceCard(
+                    title: 'Ко времени',
+                    subtitle: _timeController.text.trim().isNotEmpty
+                        ? _timeController.text.trim()
+                        : 'выберите',
+                    selected: _urgency == DeliveryUrgency.byTime,
+                    onTap: () {
+                      setState(() {
+                        _urgency = DeliveryUrgency.byTime;
+                        _syncDeliveryTimeWithSchedule();
+                      });
+                      _scheduleDraftSave();
+                    },
+                  ),
+                ),
+              ],
+            ),
+            if (_urgency == DeliveryUrgency.asap) ...[
+              const SizedBox(height: 12),
+              Text(
+                DeliverySchedule.asapEstimateMessage(
+                  _now,
+                  _selectedZoneCode,
+                  leadMinutes: _scheduleLeadMinutes,
+                ),
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.black.withValues(alpha: 0.62),
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
-          ),
-          if (_urgency == DeliveryUrgency.asap) ...[
-            const SizedBox(height: 12),
-            Text(
-              DeliverySchedule.asapEstimateMessage(
-                _now,
-                _selectedZoneCode,
-                leadMinutes: _scheduleLeadMinutes,
-              ),
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.black.withValues(
-                  alpha: _isAcceptingOrders ? 0.62 : 0.45,
-                ),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-          if (_urgency == DeliveryUrgency.byTime) ...[
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _timeController,
-              readOnly: true,
-              onTap: _isAcceptingOrders ? _pickTime : null,
-              decoration: _inputDecoration('Выберите время'),
-              validator: (value) {
-                if (!_isAcceptingOrders) {
-                  return null;
-                }
-
-                if (_urgency == DeliveryUrgency.byTime &&
-                    (value == null || value.trim().isEmpty)) {
-                  return 'Выберите время';
-                }
-
-                if (_urgency == DeliveryUrgency.byTime) {
-                  final slots = DeliverySchedule.availableSlots(
-                    _now,
-                    _selectedZoneCode,
-                    leadMinutes: _scheduleLeadMinutes,
-                  ).map(DeliverySchedule.formatTime);
-
-                  if (!slots.contains(value?.trim())) {
-                    return 'Выбранное время недоступно';
+            if (_urgency == DeliveryUrgency.byTime) ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _timeController,
+                readOnly: true,
+                onTap: _pickTime,
+                decoration: _inputDecoration('Выберите время'),
+                validator: (value) {
+                  if (!_isAcceptingOrders) {
+                    return null;
                   }
-                }
 
-                return null;
-              },
-            ),
+                  if (_urgency == DeliveryUrgency.byTime &&
+                      (value == null || value.trim().isEmpty)) {
+                    return 'Выберите время';
+                  }
+
+                  if (_urgency == DeliveryUrgency.byTime) {
+                    final slots = DeliverySchedule.availableSlots(
+                      _now,
+                      _selectedZoneCode,
+                      leadMinutes: _scheduleLeadMinutes,
+                    ).map(DeliverySchedule.formatTime);
+
+                    if (!slots.contains(value?.trim())) {
+                      return 'Выбранное время недоступно';
+                    }
+                  }
+
+                  return null;
+                },
+              ),
+            ],
           ],
           const SizedBox(height: 24),
           const _BlockTitle('Оплата'),
@@ -1419,26 +1437,28 @@ class _GuestCheckoutFormState extends State<GuestCheckoutForm>
             child: AuthButton(
               text: _isSubmitting
                   ? 'Оформляем...'
-                  : !_isAcceptingOrders
-                      ? DeliverySchedule.closedSubmitButtonLabel(_now)
+                  : _showOpeningTime
+                      ? 'Когда откроемся?'
                       : _preorderBlockMessage != null
                           ? 'Уберите недоступные позиции'
                           : !legalConsent.canPlaceOrder
                               ? 'Примите условия'
                               : 'Оформить заказ',
-              onPressed: _isSubmitting || !_isAcceptingOrders
+              onPressed: _isSubmitting
                   ? null
-                  : _preorderBlockMessage != null
-                      ? () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(_preorderBlockMessage!)),
-                          );
-                        }
-                      : !legalConsent.canPlaceOrder
-                          ? () => showLegalConsentRequiredDialog(context)
-                          : _canSubmit
-                              ? _submit
-                              : null,
+                  : _showOpeningTime
+                      ? _submit
+                      : _preorderBlockMessage != null
+                          ? () {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(_preorderBlockMessage!)),
+                              );
+                            }
+                          : !legalConsent.canPlaceOrder
+                              ? () => showLegalConsentRequiredDialog(context)
+                              : _canSubmit
+                                  ? _submit
+                                  : null,
             ),
           ),
         ],

@@ -1,7 +1,9 @@
 import logging
 
 from django.conf import settings
+from django.http import HttpResponse
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -26,6 +28,25 @@ class OrderCreateAPIView(APIView):
         CustomerTokenAuthentication,
         OrderAccessTokenAuthentication,
     ]
+
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        # Older Flutter builds display the entire error body in a SnackBar.
+        # Clients requesting JSON must retain the usual DRF error structure.
+        headers = self.request.headers
+        if (isinstance(exc, ValidationError) and isinstance(exc.detail, dict)
+                and headers.get('User-Agent', '').startswith('Dart/')
+                and headers.get('Accept', '*/*') in ('', '*/*')):
+            message = exc.detail.get('detail') or exc.detail.get('non_field_errors')
+            if isinstance(message, list) and len(message) == 1:
+                message = message[0]
+            if getattr(message, 'code', None) == 'ordering_closed':
+                return HttpResponse(
+                    str(message), status=response.status_code,
+                    content_type='text/plain; charset=utf-8',
+                    headers={'Cache-Control': 'no-store'},
+                )
+        return response
 
     def post(self, request):
         payload = dict(request.data)

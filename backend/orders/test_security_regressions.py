@@ -9,7 +9,7 @@ from catalog.models import Category, Product
 from customers.models import Customer
 from customers.services.auth_token_service import create_customer_access_token
 from legal.services import save_customer_consents
-from orders.models import Order
+from orders.models import Order, OrderPause
 from orders.serializers import OrderCreateSerializer
 from orders.services import confirm_order_paid, dispatch_order_to_saby, SabyOrderError
 from payments.services import (
@@ -21,6 +21,7 @@ from payments.services import (
                    ORDER_ADMIN_EMAIL_ENABLED=False)
 class CheckoutSecurityTests(TestCase):
     def setUp(self):
+        OrderPause.objects.update(enabled=False)
         self.client = APIClient()
         self.customer = Customer.objects.create(phone='79000000101', name='Owner', bonus_balance=500)
         save_customer_consents(customer=self.customer, terms=True, privacy=True, pd_consent=True)

@@ -14,7 +14,7 @@ from push.models import Birthday
 
 from .birthday import available_year, birthday_year
 from .catalog_pricing import apply_validated_item_prices
-from .models import BonusProgram, Order
+from .models import BonusProgram, Order, OrderPause
 from .serializers import OrderCreateSerializer
 from .services import SabyOrderService, apply_partial_order_return, build_saby_comment
 
@@ -22,6 +22,7 @@ from .services import SabyOrderService, apply_partial_order_return, build_saby_c
 @override_settings(SABY_PRICE_LIST_ID=4, SABY_DELIVERY_MODE='native')
 class BirthdayTests(TestCase):
     def setUp(self):
+        OrderPause.objects.update(enabled=False)
         self.customer = Customer.objects.create(phone='79000000011', bonus_balance=100)
         Birthday.objects.create(customer=self.customer, month_day=timezone.localdate().strftime('%m-%d'))
         for key, title, price in [(71, 'Пицца', 831), (72, 'Пироги', 400)]:

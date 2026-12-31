@@ -1,7 +1,46 @@
 from django.db import models
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
+from django.utils import timezone
 
 from customers.models import Customer
+
+
+class OrderPause(models.Model):
+    title = models.CharField('Название для сотрудников', max_length=100, blank=True)
+    enabled = models.BooleanField(
+        'Учитывать перерыв', default=True,
+        help_text='Снимите галочку и сохраните, чтобы отменить перерыв и вернуться к обычному графику.',
+    )
+    starts_at = models.DateTimeField('Остановить приём заказов')
+    ends_at = models.DateTimeField('Возобновить приём заказов')
+
+    class Meta:
+        verbose_name = 'перерыв в приёме заказов'
+        verbose_name_plural = 'Перерывы в приёме заказов'
+        ordering = ['-starts_at']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(ends_at__gt=models.F('starts_at')),
+                name='orders_pause_positive_duration',
+            ),
+        ]
+
+    def __str__(self):
+        return self.title or f'Перерыв с {timezone.localtime(self.starts_at):%d.%m.%Y %H:%M}'
+
+    def clean(self):
+        super().clean()
+        if not self.starts_at or not self.ends_at:
+            return
+        if self.ends_at <= self.starts_at:
+            raise ValidationError({'ends_at': 'Укажите дату и время позже начала перерыва.'})
+        if self.enabled:
+            conflict = OrderPause.objects.filter(
+                enabled=True, starts_at__lt=self.ends_at, ends_at__gt=self.starts_at,
+            ).exclude(pk=self.pk).first()
+            if conflict:
+                raise ValidationError(f'Время пересекается с перерывом «{conflict}».')
 
 
 class MenuOffer(models.Model):

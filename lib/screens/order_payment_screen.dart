@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:delycafe/services/payment_api_service.dart';
 import 'package:delycafe/ui/components/glass/glass_back_button.dart';
 import 'package:delycafe/ui/tokens/app_colors.dart';
+import 'package:delycafe/utils/checkout_error.dart';
 import 'package:delycafe/utils/haptic_feedback.dart';
 import 'package:delycafe/utils/payment_deeplink.dart';
 import 'package:delycafe/utils/url_allowlist.dart';
@@ -86,7 +87,7 @@ class _OrderPaymentScreenState extends State<OrderPaymentScreen>
 
         AppHaptics.error();
         setState(() {
-          _errorMessage = error.toString();
+          _errorMessage = checkoutErrorMessage(error, fallback: paymentErrorFallback);
           _isLoading = false;
         });
         return;
@@ -567,7 +568,7 @@ class _OrderPaymentScreenState extends State<OrderPaymentScreen>
       if (showErrors && mounted) {
         AppHaptics.error();
         setState(() {
-          _errorMessage = error.toString();
+          _errorMessage = checkoutErrorMessage(error, fallback: paymentErrorFallback);
         });
       }
     } finally {
